@@ -118,6 +118,8 @@ exclude = ["static"]
 [tool.djlint]
 ignore = "H006,H021"
 custom_blocks = "slot,blocktrans,flag,switch,sample"
+# Emails have no use for SEO meta tags.
+per-file-ignores = { "stats/templates/emails/weekly_report.html" = "H030,H031" }
 
 # pyproject.toml
 [tool.pytest.ini_options]
