@@ -3,6 +3,7 @@
 import logging
 
 from django.core import management
+from django.utils import timezone
 from potatoq import shared_task
 
 from mastodon_auth.models import Instance
@@ -31,6 +32,13 @@ def daily_job():
     management.call_command("dailystats")
     management.call_command("dailypackstats")
     management.call_command("dailyaccountstats")
+    if timezone.now().weekday() == 0:
+        logger.info("Sending weekly report")
+        try:
+            management.call_command("weeklyreport")
+        except Exception:
+            # A mail hiccup shouldn't stop the rest of the nightly job.
+            logger.exception("Failed to send the weekly report")
     logger.info("Archiving conferences")
     management.call_command("confarchiver")
     logger.info("Syncing conference announcements")

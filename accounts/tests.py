@@ -775,3 +775,33 @@ class TestWebfingerBackfill(TestCase):
         ]:
             account.refresh_from_db()
             self.assertEqual(account.activitypub_id, expected)
+
+
+@patch("accounts.tasks.management.call_command")
+class TestDailyJobWeeklyReport(SimpleTestCase):
+    def run_daily_job_on(self, day, call_command):
+        with (
+            patch("accounts.tasks.Instance.objects.exists", return_value=True),
+            patch("accounts.tasks.timezone.now", return_value=day),
+        ):
+            daily_job()
+        return [call.args[0] for call in call_command.call_args_list]
+
+    def test_sends_weekly_report_on_mondays(self, call_command):
+        commands = self.run_daily_job_on(timezone.datetime(2026, 11, 30, 1, tzinfo=timezone.UTC), call_command)
+        self.assertIn("weeklyreport", commands)
+        self.assertEqual(commands.index("weeklyreport"), commands.index("dailyaccountstats") + 1)
+
+    def test_skips_weekly_report_on_other_days(self, call_command):
+        commands = self.run_daily_job_on(timezone.datetime(2026, 12, 1, 1, tzinfo=timezone.UTC), call_command)
+        self.assertNotIn("weeklyreport", commands)
+
+    def test_mail_failure_does_not_stop_the_job(self, call_command):
+        def fail_weekly_report(name, *_args, **_kwargs):
+            if name == "weeklyreport":
+                raise ConnectionError
+
+        call_command.side_effect = fail_weekly_report
+        with self.assertLogs("accounts.tasks", level="ERROR"):
+            commands = self.run_daily_job_on(timezone.datetime(2026, 11, 30, 1, tzinfo=timezone.UTC), call_command)
+        self.assertEqual(commands[-1], "webfinger")

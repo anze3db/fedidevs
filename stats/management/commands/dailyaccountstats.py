@@ -1,16 +1,11 @@
 import datetime as dt
-from textwrap import dedent
 from typing import Literal
 
 from django.contrib.auth.models import User
-from django.core.mail import send_mail
-from django.urls import reverse
 from django.utils import timezone
 from django_rich.management import RichCommand
 
-from accounts.models import Account, AccountLookup, Instance
-from confs.models import Conference
-from starter_packs.models import StarterPack
+from accounts.models import Account, AccountLookup
 from stats.models import (
     Daily,
     DailyAccount,
@@ -71,7 +66,7 @@ class Command(RichCommand):
             ],
             batch_size=100,
         )
-        self.send_email_report()
+        self.store_site_stats()
 
     def get_prev_date(self, days_ago: int):
         """
@@ -123,110 +118,24 @@ class Command(RichCommand):
             setattr(lookup, f"{prefix}_following_count", daily_account.following_count - prev_following_count)
             setattr(lookup, f"{prefix}_statuses_count", daily_account.statuses_count - prev_statuses_count)
 
-    def send_email_report(self):
+    def store_site_stats(self):
         todays_date = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
         yesterdays_date = todays_date - timezone.timedelta(days=1)
         week_ago = todays_date - timezone.timedelta(days=7)
         month_ago = todays_date - timezone.timedelta(days=30)
-
-        top_growing_daily = AccountLookup.objects.select_related("account").order_by("-daily_followers_count")[:5]
-        top_growing_daily = "\n".join(
-            [f"{dac.daily_followers_count:>6} {dac.account.username} {dac.account.url}" for dac in top_growing_daily]
-        )
-
-        top_growing_weekly = AccountLookup.objects.select_related("account").order_by("-weekly_followers_count")[:5]
-        top_growing_weekly = "\n".join(
-            [f"{wac.weekly_followers_count:>6} {wac.account.username} {wac.account.url}" for wac in top_growing_weekly]
-        )
-
-        top_growing_monthly = AccountLookup.objects.select_related("account").order_by("-monthly_followers_count")[:5]
-        top_growing_monthly = "\n".join(
-            [
-                f"{mac.monthly_followers_count:>6} {mac.account.username} {mac.account.url}"
-                for mac in top_growing_monthly
-            ]
-        )
-
-        auth_users_cnt = User.objects.filter(is_active=True).count()
-        yesterday_auth_users_cnt = User.objects.filter(is_active=True, date_joined__gte=yesterdays_date).count()
-        weekly_users_cnt = User.objects.filter(is_active=True, last_login__gte=week_ago).count()
-        monthly_users_cnt = User.objects.filter(is_active=True, last_login__gte=month_ago).count()
-
-        total_follows = FollowClick.objects.count()
-        yesterday_total_follows = FollowClick.objects.filter(created_at__gte=yesterdays_date).count()
-        weekly_follows_cnt = FollowClick.objects.filter(created_at__gte=week_ago).count()
-        monthly_follows_cnt = FollowClick.objects.filter(created_at__gte=month_ago).count()
-
+        active_users = User.objects.filter(is_active=True)
         DailySite.objects.update_or_create(
             date=todays_date,
             defaults={
-                "total_users": auth_users_cnt,
-                "daily_active_users": yesterday_auth_users_cnt,
-                "weekly_active_users": weekly_users_cnt,
-                "monthly_active_users": monthly_users_cnt,
-                "total_follows": total_follows,
-                "daily_follows": yesterday_total_follows,
-                "weekly_follows": weekly_follows_cnt,
-                "monthly_follows": monthly_follows_cnt,
+                "total_users": active_users.count(),
+                "daily_active_users": active_users.filter(date_joined__gte=yesterdays_date).count(),
+                "weekly_active_users": active_users.filter(last_login__gte=week_ago).count(),
+                "monthly_active_users": active_users.filter(last_login__gte=month_ago).count(),
+                "total_follows": FollowClick.objects.count(),
+                "daily_follows": FollowClick.objects.filter(created_at__gte=yesterdays_date).count(),
+                "weekly_follows": FollowClick.objects.filter(created_at__gte=week_ago).count(),
+                "monthly_follows": FollowClick.objects.filter(created_at__gte=month_ago).count(),
             },
-        )
-        total_instances = Instance.objects.count()
-        instances_today = Instance.objects.filter(created_at__gte=yesterdays_date).count()
-        if instances_today > 0:
-            instances_str = " * " + (
-                "\n                     * ".join(
-                    [f"{instance.domain}" for instance in Instance.objects.filter(created_at__gte=yesterdays_date)]
-                )
-            )
-        else:
-            instances_str = ""
-
-        todays_conferences = Conference.objects.filter(start_date=todays_date.date())
-        ending_conferences = Conference.objects.filter(end_date=todays_date.date())
-        todays_conferences_msg = "\n".join(
-            [
-                f"{conference.name} https://fedidevs.com{reverse('conference', kwargs={'conference_slug': conference.slug})}, with {conference.posts.count()} posts is starting today!"
-                for conference in todays_conferences
-            ]
-        )
-        ending_conferences_msg = "\n".join(
-            [
-                f"{conference.name} https://fedidevs.com{reverse('conference', kwargs={'conference_slug': conference.slug})}, with {conference.posts.count()} posts is ending today!"
-                for conference in ending_conferences
-            ]
-        )
-
-        all_starterpacks = StarterPack.objects.all()
-        todays_starterpacks = all_starterpacks.filter(created_at__gte=yesterdays_date)
-
-        todays_starterpacks_str = "\n".join(
-            [f"{sp.title} https://fedidevs.com/s/{sp.slug}" for sp in todays_starterpacks]
-        )
-
-        send_mail(
-            f"Fedidevs daily stats for {todays_date.date().isoformat()}",
-            dedent(
-                f"""\
-                    Total users {auth_users_cnt}, joined since yesterday {yesterday_auth_users_cnt}
-                    Weekly active users {weekly_users_cnt}
-                    Monthly active users {monthly_users_cnt}
-                    {todays_conferences_msg}
-                    {ending_conferences_msg}
-                    Total follows {total_follows}, followed since yesterday {yesterday_total_follows}
-                    Weekly follows {weekly_follows_cnt}
-                    Monthly follows {monthly_follows_cnt}
-
-                    Total instances {total_instances}, created since yesterday {instances_today}
-                    {instances_str}
-
-                    Total starterpacks {todays_starterpacks.count()}, created since yesterday {todays_starterpacks.count()}
-
-                    """
-            )
-            + todays_starterpacks_str,
-            "anze@fedidevs.com",
-            ["anze@pecar.me"],
-            fail_silently=False,
         )
 
     def create_yesterday(self):

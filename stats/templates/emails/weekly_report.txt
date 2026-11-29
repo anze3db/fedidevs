@@ -1,0 +1,33 @@
+{% load humanize %}{% autoescape off %}FEDIDEVS WEEKLY · {{ week_start|date:"M j" }} – {{ week_end|date:"M j, Y" }}
+
+AT A GLANCE
+{% for metric in headline %}- {{ metric.label }}: {{ metric.value|intcomma }}{% if metric.trend == "flat" and metric.delta is not None %} (same as last week){% elif metric.delta is not None %} ({% if metric.delta > 0 %}+{% endif %}{{ metric.delta|intcomma }}{% if metric.percent is not None %}, {% if metric.percent > 0 %}+{% endif %}{{ metric.percent }}%{% endif %} vs last week){% endif %}{% if metric.hint %} · {{ metric.hint }}{% endif %}
+{% endfor %}
+FASTEST GROWING ACCOUNTS
+{% for lookup in top_accounts %}{{ forloop.counter }}. +{{ lookup.weekly_followers_count|intcomma }} {{ lookup.account.acct }} ({{ lookup.account.followers_count|intcomma }} followers) {{ lookup.account.url }}
+{% empty %}No follower growth this week.
+{% endfor %}
+MOST FOLLOWED STARTER PACKS
+{% for pack, url in top_starter_packs %}{{ forloop.counter }}. {{ pack.title }}: {{ pack.weekly_follows|intcomma }} follow-alls {{ url }}
+{% empty %}No starter pack follows this week.
+{% endfor %}
+NEW STARTER PACKS ({{ new_starter_packs|length }})
+{% for pack, url in new_starter_packs %}- {{ pack.title }}{% if not pack.published_at %} [draft]{% endif %} by {{ pack.created_by.username }}, {{ pack.num_accounts }} accounts {{ url }}
+{% empty %}None this week.
+{% endfor %}{% if communities %}
+GROWING COMMUNITIES
+{% for community in communities %}- {{ community.emoji }} {{ community.name }}: +{{ community.delta|intcomma }} ({{ community.total|intcomma }} accounts)
+{% endfor %}{% endif %}
+CONFERENCES
+{% for conf, url in upcoming_conferences %}- Starting {{ conf.start_date|date:"D, M j" }}: {{ conf.name }} ({{ conf.location }}) {{ url }}
+{% endfor %}{% for conf, url in finished_conferences %}- Wrapped up {{ conf.end_date|date:"D, M j" }}: {{ conf.name }} with {{ conf.num_posts|intcomma }} posts {{ url }}
+{% endfor %}{% for conf, url in pending_conferences %}- Awaiting review: {{ conf.name }} ({{ conf.start_date|date:"M j" }}) {{ url }}
+{% endfor %}{% if not upcoming_conferences and not finished_conferences and not pending_conferences %}Nothing starting, ending or awaiting review.
+{% endif %}
+INSTANCES
+{{ new_instances_count|intcomma }} new, {{ total_instances|intcomma }} total
+{% for domain in new_instances %}- {{ domain }}
+{% endfor %}{% if more_instances_count %}…and {{ more_instances_count }} more
+{% endif %}
+{{ site_url }}
+{% endautoescape %}
