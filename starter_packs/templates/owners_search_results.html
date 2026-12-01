@@ -18,7 +18,8 @@
                             <span class="flex gap-2 mb-0.5 text-sm font-semibold text-gray-900 truncate dark:text-white [&>img]:max-w-4 [&>img]:max-h-4">{% render_emojis result.account.display_name result.account.emojis %}</span>
                             <span class="block text-sm text-gray-500 truncate dark:text-gray-400">{{ result.account.username_at_instance }}</span>
                         </span>
-                        <button hx-post="{% url 'invite_owner' starter_pack.slug result.user_id %}"
+                        <button type="button"
+                                hx-post="{% url 'invite_owner' starter_pack.slug result.user_id %}"
                                 hx-target="#current-owners"
                                 hx-swap="outerHTML"
                                 hx-include="[name='q']"

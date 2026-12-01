@@ -24,8 +24,7 @@
         <div class="p-4 md:p-5">
             <form method="post"
                   action="{% url 'mastodon_login' %}"
-                  class="plausible-event-name=authorize space-y-4"
-                  action="#">
+                  class="plausible-event-name=authorize space-y-4">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                 <div>
@@ -61,7 +60,8 @@
                       class="plausible-event-name=remote-follow space-y-4">
                     {% csrf_token %}
                     <div>
-                        <label for="handle" class="block mb-2 text-sm font-medium">{% trans "Follow with your fediverse handle" %}</label>
+                        <label for="handle"
+                               class="block mb-2 text-sm font-medium">{% trans "Follow with your fediverse handle" %}</label>
                         <input type="text"
                                name="handle"
                                id="handle"

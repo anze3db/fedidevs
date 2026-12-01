@@ -21,7 +21,8 @@
                     <span class="block text-sm text-gray-500 truncate dark:text-gray-400">{{ owner.accountaccess.account.username_at_instance }}</span>
                 </span>
                 {% if owner_count > 1 %}
-                    <button hx-post="{% url 'remove_owner' starter_pack.slug owner.id %}"
+                    <button type="button"
+                            hx-post="{% url 'remove_owner' starter_pack.slug owner.id %}"
                             hx-target="#current-owners"
                             hx-swap="outerHTML"
                             hx-include="[name='q']"
@@ -50,7 +51,8 @@
                         <span class="flex gap-2 mb-0.5 text-sm font-semibold text-gray-900 truncate dark:text-white [&>img]:max-w-4 [&>img]:max-h-4">{% render_emojis invitation.invited_user.accountaccess.account.display_name invitation.invited_user.accountaccess.account.emojis %}</span>
                         <span class="block text-sm text-gray-500 truncate dark:text-gray-400">{{ invitation.invited_user.accountaccess.account.username_at_instance }} · {% trans "invited" %}</span>
                     </span>
-                    <button hx-post="{% url 'cancel_invitation' starter_pack.slug invitation.invited_user_id %}"
+                    <button type="button"
+                            hx-post="{% url 'cancel_invitation' starter_pack.slug invitation.invited_user_id %}"
                             hx-target="#current-owners"
                             hx-swap="outerHTML"
                             hx-include="[name='q']"

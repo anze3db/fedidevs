@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import logging
 
 from django.utils import timezone
@@ -18,7 +18,7 @@ class Command(RichCommand):
 
     def handle(self, *args, stale_after: int = 30, **options):
         start_time = timezone.now()
-        date_cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=stale_after)
+        date_cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=stale_after)
 
         # The signature (which reflects the content shown on the card) can't be
         # computed in SQL, so evaluate every conference in Python. This is cheap:

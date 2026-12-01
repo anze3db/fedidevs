@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 from unittest.mock import Mock, patch
 
 import httpx
@@ -759,12 +759,12 @@ class TestShareStarterPack(TestCase):
         for i, account in enumerate(accounts):
             account.followers_count = i
             account.display_name = f"Name {len(accounts) - i}"
-            account.created_at = now - datetime.timedelta(days=i)
-            account.last_status_at = now - datetime.timedelta(days=len(accounts) - i)
+            account.created_at = now - dt.timedelta(days=i)
+            account.last_status_at = now - dt.timedelta(days=len(accounts) - i)
         Account.objects.bulk_update(accounts, ["followers_count", "display_name", "created_at", "last_status_at"])
         # created_at is auto_now_add, so it has to be set with update().
         for i, spa in enumerate(StarterPackAccount.objects.order_by("id")):
-            StarterPackAccount.objects.filter(pk=spa.pk).update(created_at=now - datetime.timedelta(hours=i))
+            StarterPackAccount.objects.filter(pk=spa.pk).update(created_at=now - dt.timedelta(hours=i))
         return accounts
 
     @data(

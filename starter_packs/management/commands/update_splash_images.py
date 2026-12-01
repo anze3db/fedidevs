@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import logging
 import time
 
@@ -48,7 +48,7 @@ class Command(RichCommand):
     def run_once(self, stale_after, seconds_between, host_attribution):
         self.console.print("Checking which starter packs need to have their splash images rerendered.")
         start_time = timezone.now()
-        date_cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=stale_after)
+        date_cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=stale_after)
 
         starter_packs = StarterPack.objects.filter(published_at__isnull=False).filter(
             Q(splash_image="") | Q(splash_image_needs_update=True) | Q(splash_image_updated_at__lte=date_cutoff)
