@@ -1,5 +1,6 @@
 import logging
 import re
+import time
 from collections import defaultdict
 
 from django import forms
@@ -22,9 +23,11 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_POST
 from mastodon import (
     MastodonError,
+    MastodonRatelimitError,
     MastodonUnauthorizedError,
 )
 from potatoq import shared_task
+from potatoq.exceptions import MaxRetriesExceededError
 
 from accounts.management.commands.crawlone import crawlone
 from accounts.misskey_api import detect_software
@@ -1061,8 +1064,21 @@ def update_starter_pack_splash_images(starter_pack_slug: str):
     render_splash_image(starter_pack=starter_pack, host_attribution="fedidevs.com")
 
 
-@shared_task
-def follow_bg(user_id: int, starter_pack_slug: str):
+# Mastodon limits follows (400 a day per account), so a big pack can run out of
+# follows part way. Rather than sleep until the limit resets (past the task's time
+# limit), follow_bg reschedules itself from the account it stopped at.
+FOLLOW_BG_MIN_RETRY_DELAY = 60
+FOLLOW_BG_MAX_RETRY_DELAY = 24 * 60 * 60
+
+
+def ratelimit_retry_delay(mastodon) -> float:
+    """Seconds until the client's rate limit resets, kept within sane bounds."""
+    delay = mastodon.ratelimit_reset - time.time()
+    return min(max(delay, FOLLOW_BG_MIN_RETRY_DELAY), FOLLOW_BG_MAX_RETRY_DELAY)
+
+
+@shared_task(bind=True)
+def follow_bg(self, user_id: int, starter_pack_slug: str, start_from_id: int = 0):
     user = User.objects.get(pk=user_id)
     account_access = user.accountaccess
     instance = account_access.instance
@@ -1075,13 +1091,15 @@ def follow_bg(user_id: int, starter_pack_slug: str):
             client_secret=instance.client_secret,
             access_token=account_access.access_token,
             user_agent="fedidevs",
+            ratelimit_method="throw",
         )
 
     starter_pack_accounts = Account.objects.filter(
         starterpackaccount__starter_pack__slug=starter_pack_slug,
         instance_model__deleted_at__isnull=True,
         discoverable=True,
-    )
+        pk__gte=start_from_id,
+    ).order_by("pk")
 
     for account in starter_pack_accounts:
         if account == account_access.account:
@@ -1098,5 +1116,13 @@ def follow_bg(user_id: int, starter_pack_slug: str):
                 # The token was revoked; every remaining follow would fail too.
                 logger.info("%s token unauthorized, stopping follow_bg", user.username)
                 break
+            if isinstance(e.__cause__, MastodonRatelimitError):
+                delay = ratelimit_retry_delay(mastodon)
+                logger.info("%s rate limited, resuming follow_bg in %ds", user.username, delay)
+                try:
+                    self.retry(kwargs={"start_from_id": account.pk}, countdown=delay)
+                except MaxRetriesExceededError:
+                    logger.info("%s still rate limited, giving up on follow_bg", user.username)
+                    break
             logger.info("%s failed to follow in bg %s", user.username, account.username_at_instance, exc_info=True)
             continue

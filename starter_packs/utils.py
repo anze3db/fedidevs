@@ -9,6 +9,7 @@ from mastodon import (
     MastodonInternalServerError,
     MastodonNetworkError,
     MastodonNotFoundError,
+    MastodonRatelimitError,
     MastodonServiceUnavailableError,
     MastodonUnauthorizedError,
     MastodonVersionError,
@@ -72,6 +73,8 @@ def resolve_and_follow_account(mastodon: Mastodon, account, instance):
             except MastodonServiceUnavailableError as inner_e:
                 logger.info("Service unavailable when searching for %s", account.username_at_instance)
                 raise FollowError(_("Service unavailable")) from inner_e
+            except MastodonRatelimitError as inner_e:
+                raise FollowError(_("Rate limited")) from inner_e
             except Exception as inner_e:
                 logger.info("Unknown error when searching for %s", account.username_at_instance)
                 raise FollowError(_("Unknown error")) from inner_e
@@ -89,6 +92,8 @@ def resolve_and_follow_account(mastodon: Mastodon, account, instance):
         except MastodonUnauthorizedError as e:
             logger.info("Not authorized %s", account.username_at_instance)
             raise FollowError(_("Not Authorized")) from e
+        except MastodonRatelimitError as e:
+            raise FollowError(_("Rate limited")) from e
         except MastodonNetworkError as e:
             logger.info("Network error when looking up %s", account.username_at_instance)
             raise FollowError(_("Network error")) from e
@@ -110,6 +115,8 @@ def resolve_and_follow_account(mastodon: Mastodon, account, instance):
     except MastodonNetworkError as e:
         logger.info("Network error when following %s", account.username_at_instance)
         raise FollowError(_("Network error")) from e
+    except MastodonRatelimitError as e:
+        raise FollowError(_("Rate limited")) from e
     except MastodonError as e:
         # We weren't able to follow the user. Maybe the account was moved?
         try:

@@ -8,14 +8,15 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from mastodon import MastodonNetworkError, MastodonUnauthorizedError
+from mastodon import MastodonNetworkError, MastodonNotFoundError, MastodonRatelimitError, MastodonUnauthorizedError
 from model_bakery import baker
+from potatoq.exceptions import Retry
 
 from accounts.models import Account
 from starter_packs.models import MAX_OWNERS, MAX_PINNED_ACCOUNTS, StarterPackAccount, StarterPackInvitation
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
-from starter_packs.utils import FollowError
-from starter_packs.views import follow_bg
+from starter_packs.utils import FollowError, resolve_and_follow_account
+from starter_packs.views import FOLLOW_BG_MIN_RETRY_DELAY, follow_bg
 from stats.models import FollowAllClick
 
 
@@ -1372,3 +1373,84 @@ class TestFollowBg(TestCase):
     def test_continues_after_other_errors(self, resolve_and_follow_account, mastodon_cls):
         follow_bg(self.user.id, self.starter_pack.slug)
         self.assertEqual(resolve_and_follow_account.call_count, 3)
+
+    @patch("starter_packs.views.time.time", return_value=1_000_000)
+    @patch("starter_packs.views.Mastodon")
+    @patch("starter_packs.views.resolve_and_follow_account")
+    def test_rate_limit_resumes_later_from_same_account(self, resolve_and_follow_account, mastodon_cls, _time):
+        mastodon_cls.return_value.ratelimit_reset = 1_000_000 + 3600
+        error = FollowError("Rate limited")
+        error.__cause__ = MastodonRatelimitError("Hit rate limit.")
+        resolve_and_follow_account.side_effect = [None, error]
+        with self.assertRaises(Retry) as ctx:
+            follow_bg.apply(args=(self.user.id, self.starter_pack.slug))
+        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
+        self.assertEqual(resolve_and_follow_account.call_count, 2)
+        rate_limited_account = resolve_and_follow_account.call_args_list[1].args[1]
+        self.assertEqual(ctx.exception.kwargs_override, {"start_from_id": rate_limited_account.pk})
+        self.assertEqual(ctx.exception.when, 3600)
+
+    @patch("starter_packs.views.time.time", return_value=1_000_000)
+    @patch("starter_packs.views.Mastodon")
+    @patch("starter_packs.views.resolve_and_follow_account")
+    def test_rate_limit_retry_delay_has_a_floor(self, resolve_and_follow_account, mastodon_cls, _time):
+        mastodon_cls.return_value.ratelimit_reset = 1_000_000 - 10
+        error = FollowError("Rate limited")
+        error.__cause__ = MastodonRatelimitError("Hit rate limit.")
+        resolve_and_follow_account.side_effect = error
+        with self.assertRaises(Retry) as ctx:
+            follow_bg.apply(args=(self.user.id, self.starter_pack.slug))
+        self.assertEqual(ctx.exception.when, FOLLOW_BG_MIN_RETRY_DELAY)
+
+    @patch("starter_packs.views.Mastodon")
+    @patch("starter_packs.views.resolve_and_follow_account")
+    def test_rate_limit_gives_up_after_max_retries(self, resolve_and_follow_account, mastodon_cls):
+        mastodon_cls.return_value.ratelimit_reset = 0
+        error = FollowError("Rate limited")
+        error.__cause__ = MastodonRatelimitError("Hit rate limit.")
+        resolve_and_follow_account.side_effect = error
+        result = follow_bg.apply(args=(self.user.id, self.starter_pack.slug), throw=False)
+        self.assertEqual(result.state, "SUCCESS")
+        self.assertEqual(resolve_and_follow_account.call_count, follow_bg.resolved_max_retries() + 1)
+
+    @patch("starter_packs.views.Mastodon")
+    @patch("starter_packs.views.resolve_and_follow_account")
+    def test_resumes_from_given_account(self, resolve_and_follow_account, mastodon_cls):
+        start = Account.objects.filter(starterpackaccount__starter_pack=self.starter_pack).order_by("pk")[1]
+        follow_bg(self.user.id, self.starter_pack.slug, start_from_id=start.pk)
+        followed = [c.args[1].pk for c in resolve_and_follow_account.call_args_list]
+        self.assertEqual(len(followed), 2)
+        self.assertEqual(followed[0], start.pk)
+
+
+class TestResolveAndFollowAccountRateLimit(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.instance = baker.make("mastodon_auth.Instance", url="mastodon.example", software="")
+
+    def test_follow_rate_limit_is_not_treated_as_moved_account(self):
+        account = baker.make("accounts.Account", instance="mastodon.example", account_id="123")
+        mastodon = Mock()
+        mastodon.account_follow.side_effect = MastodonRatelimitError("Hit rate limit.")
+        with self.assertRaises(FollowError) as ctx:
+            resolve_and_follow_account(mastodon, account, self.instance)
+        self.assertIsInstance(ctx.exception.__cause__, MastodonRatelimitError)
+        mastodon.account_lookup.assert_not_called()
+
+    def test_lookup_rate_limit(self):
+        account = baker.make("accounts.Account", instance="other.example", username_at_instance="@dev@other.example")
+        mastodon = Mock()
+        mastodon.account_lookup.side_effect = MastodonRatelimitError("Hit rate limit.")
+        with self.assertRaises(FollowError) as ctx:
+            resolve_and_follow_account(mastodon, account, self.instance)
+        self.assertIsInstance(ctx.exception.__cause__, MastodonRatelimitError)
+        mastodon.account_follow.assert_not_called()
+
+    def test_search_rate_limit(self):
+        account = baker.make("accounts.Account", instance="other.example", username_at_instance="@dev@other.example")
+        mastodon = Mock()
+        mastodon.account_lookup.side_effect = MastodonNotFoundError("nope")
+        mastodon.account_search.side_effect = MastodonRatelimitError("Hit rate limit.")
+        with self.assertRaises(FollowError) as ctx:
+            resolve_and_follow_account(mastodon, account, self.instance)
+        self.assertIsInstance(ctx.exception.__cause__, MastodonRatelimitError)
