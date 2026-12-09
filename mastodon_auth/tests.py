@@ -9,7 +9,12 @@ from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
-from mastodon.errors import MastodonAPIError, MastodonIllegalArgumentError
+from mastodon.errors import (
+    MastodonAPIError,
+    MastodonIllegalArgumentError,
+    MastodonRatelimitError,
+    MastodonServiceUnavailableError,
+)
 from requests.adapters import BaseAdapter
 
 from accounts.models import Account
@@ -635,6 +640,44 @@ class MastodonAuthCallbackTests(TestCase):
         self.assertFalse(AccountAccess.objects.exists())
         # Logged at WARNING, never ERROR.
         self.assertTrue(any("invalid_grant" in r.getMessage() for r in logs.records))
+        self.assertFalse(any(r.levelname == "ERROR" for r in logs.records))
+
+    def _log_in_fails_with(self, mastodon_cls, cause):
+        """Run the callback with log_in() failing the way mastodon.py does: the
+        original error wrapped in MastodonIllegalArgumentError."""
+        instance = Instance.objects.create(
+            url="mastodon.social",
+            client_id="cid",
+            client_secret="secret",
+            scopes="read follow",
+        )
+        state = "test-state"
+        cache.set(f"oauth:{state}", instance.id)
+        error = MastodonIllegalArgumentError(f"Invalid access token or redirect_uris: {cause}")
+        error.__context__ = cause
+        mastodon_cls.return_value.log_in.side_effect = error
+        return self.client.get("/mastodon_auth/", {"code": "abc", "state": state})
+
+    @patch("mastodon_auth.views.Mastodon")
+    def test_instance_unavailable_is_logged_as_warning_not_error(self, mastodon_cls):
+        cause = MastodonServiceUnavailableError("Mastodon API returned error", 503, "Service Unavailable", None)
+        with self.assertLogs("mastodon_auth.views", level="WARNING") as logs:
+            response = self._log_in_fails_with(mastodon_cls, cause)
+
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
+        self.assertFalse(AccountAccess.objects.exists())
+        self.assertEqual(
+            [str(m) for m in get_messages(response.wsgi_request)],
+            ["Your instance is having trouble right now, please try again in a few minutes."],
+        )
+        self.assertFalse(any(r.levelname == "ERROR" for r in logs.records))
+
+    @patch("mastodon_auth.views.Mastodon")
+    def test_instance_rate_limit_is_logged_as_warning_not_error(self, mastodon_cls):
+        with self.assertLogs("mastodon_auth.views", level="WARNING") as logs:
+            response = self._log_in_fails_with(mastodon_cls, MastodonRatelimitError("Hit rate limit."))
+
+        self.assertRedirects(response, "/", fetch_redirect_response=False)
         self.assertFalse(any(r.levelname == "ERROR" for r in logs.records))
 
     @patch("mastodon_auth.views.Mastodon")

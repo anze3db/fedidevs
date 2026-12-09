@@ -20,6 +20,8 @@ from mastodon import (
     MastodonIllegalArgumentError,
     MastodonInternalServerError,
     MastodonNetworkError,
+    MastodonRatelimitError,
+    MastodonServerError,
 )
 from mastodon.errors import MastodonAPIError
 from potatoq import shared_task
@@ -283,6 +285,13 @@ def auth(request):
             # User-recoverable, not a bug — log at warning so it doesn't page us.
             logger.warning("login log_in invalid_grant for %s: %s", instance.url, e)
             messages.error(request, _("Your login session expired, please try again."))
+            return redirect("index")
+        if isinstance(e.__context__, (MastodonServerError, MastodonNetworkError, MastodonRatelimitError)):
+            # log_in() wraps every token exchange failure in MastodonIllegalArgumentError,
+            # leaving the original on __context__. A 5xx, timeout or rate limit means the
+            # instance is struggling right now: user-recoverable, not a bug.
+            logger.warning("login log_in instance unavailable for %s: %s", instance.url, e)
+            messages.error(request, _("Your instance is having trouble right now, please try again in a few minutes."))
             return redirect("index")
         logger.exception("login log_in invalid argument error for %s", instance.url)
         messages.error(request, _("Authorization flow is not supported by this instance."))
