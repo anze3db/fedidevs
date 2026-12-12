@@ -149,6 +149,24 @@ def resolve_actor_id(instance: str, token: str, uri: str) -> str | None:
     return None
 
 
+def show_user(instance: str, token: str, username: str, host: str | None) -> dict[str, Any] | None:
+    """Look up `username@host` (host None = local) as the instance sees it.
+
+    Returns None when the instance doesn't know the user (Misskey answers that with
+    a 4xx); raises MisskeyError when it can't be asked.
+    """
+    try:
+        data = _api(instance, "users/show", token, username=username, host=host)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code < 500:
+            return None
+        message = f"users/show failed: {e.response.status_code}"
+        raise MisskeyError(message) from e
+    except httpx.HTTPError as e:
+        raise MisskeyError("users/show failed") from e
+    return data if isinstance(data, dict) else None
+
+
 def follow_user(instance: str, token: str, user_id: str) -> None:
     """Follow a local user id. Treats an already-following state as success."""
     try:

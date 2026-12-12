@@ -15,7 +15,7 @@ from mastodon import (
     MastodonVersionError,
 )
 
-from accounts.misskey_api import MisskeyError, follow_user, resolve_actor_id
+from accounts.misskey_api import MisskeyError, follow_user, resolve_actor_id, show_user
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,49 @@ class FollowError(Exception):
     """Exception raised when account resolution or follow operation fails."""
 
     pass
+
+
+class MoveCheckError(Exception):
+    """The user's instance couldn't tell us whether an account has moved."""
+
+
+def mastodon_moved_to_id(mastodon: Mastodon, instance_url: str, user: str, domain: str) -> str | None:
+    """Ask the logged-in user's own Mastodon instance where `user@domain` moved to.
+
+    Returns the id, local to that instance, of the account `user@domain` moved
+    to, or None if it doesn't exist there or hasn't moved. The user's instance
+    has processed the Move (it hosts the move target), so this works even when
+    the old instance is gone or only answers signed requests.
+
+    Raises:
+        MoveCheckError: if the instance can't be asked.
+    """
+    acct = user if domain.lower() == instance_url.lower() else f"{user}@{domain}"
+    try:
+        try:
+            old_account = mastodon.account_lookup(acct=acct)
+        except MastodonNotFoundError, MastodonVersionError:
+            results = mastodon.account_search(q=f"@{user}@{domain}", resolve=True, limit=1)
+            if not results or results[0]["acct"].lower() != acct.lower():
+                return None
+            old_account = results[0]
+    except MastodonError as e:
+        logger.info("Could not look up %s@%s on %s", user, domain, instance_url)
+        raise MoveCheckError from e
+    moved = old_account.get("moved")
+    return str(moved["id"]) if moved else None
+
+
+def misskey_moved_to_id(instance_url: str, token: str, user: str, domain: str) -> str | None:
+    """Misskey-family counterpart of mastodon_moved_to_id (`movedTo` on users/show)."""
+    host = None if domain.lower() == instance_url.lower() else domain
+    try:
+        old_account = show_user(instance_url, token, user, host)
+    except MisskeyError as e:
+        logger.info("Could not look up %s@%s on %s", user, domain, instance_url)
+        raise MoveCheckError from e
+    moved_to = (old_account or {}).get("movedTo")
+    return str(moved_to) if moved_to else None
 
 
 def resolve_and_follow_misskey(instance_url: str, token: str, account) -> None:

@@ -20,6 +20,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 from django.views.decorators.http import require_POST
 from mastodon import (
     MastodonError,
@@ -47,7 +48,14 @@ from starter_packs.models import (
 )
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.splash_images import get_splash_image_signature, render_splash_image
-from starter_packs.utils import FollowError, resolve_and_follow_account, resolve_and_follow_misskey
+from starter_packs.utils import (
+    FollowError,
+    MoveCheckError,
+    mastodon_moved_to_id,
+    misskey_moved_to_id,
+    resolve_and_follow_account,
+    resolve_and_follow_misskey,
+)
 from stats.models import FollowAllClick
 
 logger = logging.getLogger(__name__)
@@ -543,6 +551,103 @@ def decline_invitation(request, starter_pack_slug):
     starter_pack = get_object_or_404(StarterPack, slug=starter_pack_slug, deleted_at__isnull=True)
     StarterPackInvitation.objects.filter(starter_pack=starter_pack, invited_user=request.user).delete()
     return redirect("starter_packs")
+
+
+class MovedAccountForm(forms.Form):
+    old_handle = forms.CharField(max_length=255)
+
+    def clean_old_handle(self):
+        parsed = parse_handle(self.cleaned_data["old_handle"])
+        if not parsed:
+            raise forms.ValidationError(_("Enter your old account as username@instance.org."))
+        user, domain = parsed
+        return user.lower(), domain.lower()
+
+
+def moved_to_id(account_access, user, domain):
+    """The id (on the logged-in user's instance) of the account `user@domain` moved to."""
+    instance = account_access.instance
+    if instance.is_misskey:
+        return misskey_moved_to_id(instance.url, account_access.access_token, user, domain)
+    mastodon = Mastodon(
+        api_base_url=instance.url,
+        client_id=instance.client_id,
+        client_secret=instance.client_secret,
+        access_token=account_access.access_token,
+        user_agent="fedidevs",
+        ratelimit_method="throw",
+    )
+    return mastodon_moved_to_id(mastodon, instance.url, user, domain)
+
+
+@transaction.atomic
+def transfer_starter_packs(packs, old_user, new_user):
+    """Hand `old_user`'s place as owner (and creator) of `packs` to `new_user`."""
+    for pack in packs:
+        pack.owners.remove(old_user)
+        pack.owners.add(new_user)
+    pack_ids = [pack.id for pack in packs]
+    StarterPack.objects.filter(id__in=pack_ids, created_by=old_user).update(created_by=new_user)
+    # new_user is an owner now, so their pending invitations to these packs are moot.
+    StarterPackInvitation.objects.filter(starter_pack_id__in=pack_ids, invited_user=new_user).delete()
+
+
+@login_required
+def moved_account(request):
+    """Take over the starter packs of an account that moved to the logged-in one.
+
+    Proof of ownership is the fediverse move itself: only the owner of the old
+    account can point it at a new one (and the new account has to list the old one
+    as an alias first). We ask the logged-in user's own instance, with their token,
+    where the old account moved to and only proceed if it's this account.
+    """
+    form = MovedAccountForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user, domain = form.cleaned_data["old_handle"]
+        old_handle = f"@{user}@{domain}"
+        account_access = request.user.accountaccess
+        old_user = User.objects.filter(username=old_handle).exclude(pk=request.user.pk).first()
+        packs = list(StarterPack.objects.filter(owners=old_user, deleted_at__isnull=True)) if old_user else []
+
+        error = None
+        if not packs:
+            error = _("%(handle)s doesn't own any starter packs.") % {"handle": old_handle}
+        else:
+            try:
+                if moved_to_id(account_access, user, domain) != str(account_access.account.account_id):
+                    error = _(
+                        "%(handle)s hasn't moved to %(current)s. Move your old account to this one first, then try again."
+                    ) % {"handle": old_handle, "current": request.user.username}
+            except MoveCheckError:
+                error = _("Your instance couldn't look up %(handle)s right now, please try again later.") % {
+                    "handle": old_handle
+                }
+
+        if error:
+            form.add_error("old_handle", error)
+        else:
+            transfer_starter_packs(packs, old_user, request.user)
+            logger.info("Moved %d starter packs from %s to %s", len(packs), old_handle, request.user.username)
+            messages.success(
+                request,
+                ngettext(
+                    "You now own %(count)d starter pack from %(handle)s.",
+                    "You now own %(count)d starter packs from %(handle)s.",
+                    len(packs),
+                )
+                % {"count": len(packs), "handle": old_handle},
+            )
+            return redirect(reverse("starter_packs") + "?tab=your")
+
+    return render(
+        request,
+        "moved_account.html",
+        {
+            "page": "starter_packs",
+            "page_title": _("Moved your account?"),
+            "form": form,
+        },
+    )
 
 
 @login_required

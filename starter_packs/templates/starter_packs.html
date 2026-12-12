@@ -258,6 +258,10 @@
         {% else %}
             <a href="{% url 'create_starter_pack' %}"
                class="plausible-event-name=follow-signup-modal text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:outline-none focus:ring-blue-300 font-medium rounded-lg text-sm px-4 py-2 dark:bg-blue-600 dark:hover:bg-blue-700 dark:focus:ring-blue-800">{% trans "Create your starter pack" %}</a>
+            <p class="mt-6 text-sm text-gray-500 dark:text-gray-400">
+                <a href="{% url 'moved_account' %}"
+                   class="underline hover:text-gray-700 dark:hover:text-gray-200">{% trans "Moved your account? Bring your starter packs along." %}</a>
+            </p>
         {% endif %}
     </section>
 {% endblock sidebar %}
