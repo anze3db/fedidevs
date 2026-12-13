@@ -186,3 +186,17 @@ class StarterPackInvitation(models.Model):
 
     class Meta:
         unique_together = ("starter_pack", "invited_user")
+
+
+class DetectedAccountMove(models.Model):
+    """`old_user`'s account has moved to `new_user`'s account (verified at login).
+
+    Drives the banner offering `new_user` to take over `old_user`'s starter packs.
+    """
+
+    old_user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="+")
+    new_user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="detected_account_moves")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("old_user", "new_user")

@@ -71,6 +71,22 @@ async def fetch_actor(client: httpx.AsyncClient, actor_url: str) -> dict | None:
     return actor
 
 
+def fetch_also_known_as(actor_url: str) -> list[str]:
+    """The actor ids an actor lists as its aliases (`alsoKnownAs`), e.g. the accounts
+    it moved from. Synchronous, for background tasks; [] if the actor can't be fetched.
+    """
+    try:
+        res = httpx.get(actor_url, headers={"Accept": _AP_ACCEPT}, timeout=_TIMEOUT, follow_redirects=True)
+        actor = res.json() if res.status_code == 200 else {}
+    except httpx.HTTPError, ValueError:
+        logger.info("ActivityPub actor fetch failed for %s", actor_url)
+        return []
+    aliases = actor.get("alsoKnownAs") if isinstance(actor, dict) else None
+    if isinstance(aliases, str):
+        return [aliases]
+    return [alias for alias in aliases or [] if isinstance(alias, str)]
+
+
 def actor_home_domain(actor: dict) -> str:
     """The host that serves the actor (e.g. fed.brid.gy for a bridged account)."""
     return urlsplit(actor["id"]).netloc

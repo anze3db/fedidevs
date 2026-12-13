@@ -1,0 +1,22 @@
+{% load i18n %}
+{% for move in detected_moves %}
+    <div class="max-w-4xl mx-auto mb-8">
+        <form method="post"
+              action="{% url 'moved_account' %}"
+              class="flex flex-col gap-3 p-4 border border-blue-200 rounded-lg bg-blue-50 sm:flex-row sm:items-center sm:justify-between dark:bg-blue-950 dark:border-blue-800">
+            {% csrf_token %}
+            <input type="hidden" name="old_handle" value="{{ move.old_user.username }}">
+            <p class="text-sm text-gray-700 dark:text-gray-300">
+                {% blocktrans trimmed count count=move.pack_count with handle=move.old_user.username %}
+                    You moved here from <strong>{{ handle }}</strong>, which owns {{ count }} starter pack. Take it over to keep managing it from this account.
+                {% plural %}
+                    You moved here from <strong>{{ handle }}</strong>, which owns {{ count }} starter packs. Take them over to keep managing them from this account.
+                {% endblocktrans %}
+            </p>
+            <button type="submit"
+                    class="px-3 py-1.5 text-sm font-medium text-white rounded-lg shrink-0 bg-primary-700 hover:bg-primary-800">
+                {% trans "Take over" %}
+            </button>
+        </form>
+    </div>
+{% endfor %}

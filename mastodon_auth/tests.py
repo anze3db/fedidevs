@@ -367,9 +367,10 @@ class MastodonRatelimitHeaderTests(SimpleTestCase):
 
 
 class MastodonAuthCallbackTests(TestCase):
+    @patch("mastodon_auth.views.detect_account_moves")
     @patch("mastodon_auth.views.sync_following")
     @patch("mastodon_auth.views.Mastodon")
-    def test_pleroma_granular_scope_mismatch_still_logs_in(self, mastodon_cls, sync_following):
+    def test_pleroma_granular_scope_mismatch_still_logs_in(self, mastodon_cls, sync_following, detect_account_moves):
         """Pleroma returns granular granted scopes, which makes mastodon.py's
         log_in() raise MastodonAPIError after the token exchange succeeded. We
         should fall back to the already-set access token rather than 500."""
@@ -419,6 +420,7 @@ class MastodonAuthCallbackTests(TestCase):
         access = AccountAccess.objects.get()
         self.assertEqual(access.access_token, "the-token")
         sync_following.delay.assert_called_once()
+        detect_account_moves.delay.assert_called_once_with(access.user_id)
 
     @patch("mastodon_auth.views.sync_following")
     @patch("mastodon_auth.views.Mastodon")

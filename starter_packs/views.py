@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from django.contrib.postgres.search import SearchQuery
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, F, OuterRef, Q, Value
+from django.db.models import Count, Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Coalesce, Lower, NullIf
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -42,17 +42,17 @@ from starter_packs.models import (
     MAX_OWNERS,
     MAX_PINNED_ACCOUNTS,
     PACK_LANGUAGES,
+    DetectedAccountMove,
     StarterPack,
     StarterPackAccount,
     StarterPackInvitation,
 )
+from starter_packs.moves import has_moved_to, transfer_starter_packs
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.splash_images import get_splash_image_signature, render_splash_image
 from starter_packs.utils import (
     FollowError,
     MoveCheckError,
-    mastodon_moved_to_id,
-    misskey_moved_to_id,
     resolve_and_follow_account,
     resolve_and_follow_misskey,
 )
@@ -193,6 +193,23 @@ def starter_packs(request):
             .order_by("created_at")
         )
 
+    # Accounts detected (at login) to have moved to this one and still owning
+    # starter packs, offered for a one-click take over.
+    detected_moves = []
+    if not request.user.is_anonymous:
+        detected_moves = list(
+            DetectedAccountMove.objects.filter(new_user=request.user)
+            .annotate(
+                pack_count=Count(
+                    "old_user__owned_starter_packs",
+                    filter=Q(old_user__owned_starter_packs__deleted_at__isnull=True),
+                )
+            )
+            .filter(pack_count__gt=0)
+            .select_related("old_user")
+            .order_by("created_at")
+        )
+
     return render(
         request,
         "starter_packs.html",
@@ -208,6 +225,7 @@ def starter_packs(request):
             "page_subheader": "",
             "starter_packs": page_obj,
             "pending_invitations": pending_invitations,
+            "detected_moves": detected_moves,
             "containing_username": request.GET.get("username", ""),
             "pack_languages": filter_languages,
             "selected_language": language,
@@ -564,42 +582,13 @@ class MovedAccountForm(forms.Form):
         return user.lower(), domain.lower()
 
 
-def moved_to_id(account_access, user, domain):
-    """The id (on the logged-in user's instance) of the account `user@domain` moved to."""
-    instance = account_access.instance
-    if instance.is_misskey:
-        return misskey_moved_to_id(instance.url, account_access.access_token, user, domain)
-    mastodon = Mastodon(
-        api_base_url=instance.url,
-        client_id=instance.client_id,
-        client_secret=instance.client_secret,
-        access_token=account_access.access_token,
-        user_agent="fedidevs",
-        ratelimit_method="throw",
-    )
-    return mastodon_moved_to_id(mastodon, instance.url, user, domain)
-
-
-@transaction.atomic
-def transfer_starter_packs(packs, old_user, new_user):
-    """Hand `old_user`'s place as owner (and creator) of `packs` to `new_user`."""
-    for pack in packs:
-        pack.owners.remove(old_user)
-        pack.owners.add(new_user)
-    pack_ids = [pack.id for pack in packs]
-    StarterPack.objects.filter(id__in=pack_ids, created_by=old_user).update(created_by=new_user)
-    # new_user is an owner now, so their pending invitations to these packs are moot.
-    StarterPackInvitation.objects.filter(starter_pack_id__in=pack_ids, invited_user=new_user).delete()
-
-
 @login_required
 def moved_account(request):
     """Take over the starter packs of an account that moved to the logged-in one.
 
-    Proof of ownership is the fediverse move itself: only the owner of the old
-    account can point it at a new one (and the new account has to list the old one
-    as an alias first). We ask the logged-in user's own instance, with their token,
-    where the old account moved to and only proceed if it's this account.
+    Reached from the detected-move banner (with the old handle prefilled) or by
+    typing the old handle. Either way the move is confirmed before anything changes;
+    see starter_packs.moves.
     """
     form = MovedAccountForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
@@ -614,7 +603,7 @@ def moved_account(request):
             error = _("%(handle)s doesn't own any starter packs.") % {"handle": old_handle}
         else:
             try:
-                if moved_to_id(account_access, user, domain) != str(account_access.account.account_id):
+                if not has_moved_to(account_access, user, domain):
                     error = _(
                         "%(handle)s hasn't moved to %(current)s. Move your old account to this one first, then try again."
                     ) % {"handle": old_handle, "current": request.user.username}
