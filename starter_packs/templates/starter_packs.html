@@ -143,6 +143,7 @@
         </form>
     </header>
     <main class="mx-auto">
+        {% include "detected_moves.html" %}
         {% include "pending_invitations.html" %}
         {% if starter_packs %}
             <div class="starter_packs_content">
@@ -238,6 +239,12 @@
                     {% endif %}
                 {% endif %}
             </div>
+        {% endif %}
+        {% if request.GET.tab == "your" and user.is_authenticated %}
+            <p class="mt-8 text-sm text-center text-gray-500 dark:text-gray-400">
+                <a href="{% url 'moved_account' %}"
+                   class="underline hover:text-gray-700 dark:hover:text-gray-200">{% trans "Moved your account? Bring your starter packs along." %}</a>
+            </p>
         {% endif %}
     </main>
 {% endblock content %}

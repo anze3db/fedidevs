@@ -38,6 +38,7 @@ from accounts.models import Account
 from mastodon_auth.forms import MastodonLoginForm
 from mastodon_auth.models import AccountAccess, AccountFollowing, Instance
 from mastodon_auth.oauth import AppRegistrationError, Mastodon, authorize_url, is_pleroma, register_app
+from starter_packs.moves import detect_account_moves
 from starter_packs.utils import FollowError, resolve_and_follow_account, resolve_and_follow_misskey
 from stats.models import FollowClick
 
@@ -387,6 +388,7 @@ def auth(request):
     auth_login(request, user, backend=settings.AUTHENTICATION_BACKENDS[0])
 
     transaction.on_commit(lambda: sync_following.delay(user.id))
+    transaction.on_commit(lambda: detect_account_moves.delay(user.id))
 
     if next_url:
         return redirect(next_url)
@@ -493,6 +495,7 @@ def miauth_callback(request):
     )
     auth_login(request, user, backend=settings.AUTHENTICATION_BACKENDS[0])
     transaction.on_commit(lambda: sync_following.delay(user.id))
+    transaction.on_commit(lambda: detect_account_moves.delay(user.id))
 
     return redirect(next_url or "index")
 

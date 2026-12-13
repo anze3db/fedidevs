@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from django.contrib.postgres.search import SearchQuery
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, F, OuterRef, Q, Value
+from django.db.models import Count, Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Coalesce, Lower, NullIf
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -20,6 +20,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 from django.views.decorators.http import require_POST
 from mastodon import (
     MastodonError,
@@ -41,13 +42,20 @@ from starter_packs.models import (
     MAX_OWNERS,
     MAX_PINNED_ACCOUNTS,
     PACK_LANGUAGES,
+    DetectedAccountMove,
     StarterPack,
     StarterPackAccount,
     StarterPackInvitation,
 )
+from starter_packs.moves import has_moved_to, transfer_starter_packs
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.splash_images import get_splash_image_signature, render_splash_image
-from starter_packs.utils import FollowError, resolve_and_follow_account, resolve_and_follow_misskey
+from starter_packs.utils import (
+    FollowError,
+    MoveCheckError,
+    resolve_and_follow_account,
+    resolve_and_follow_misskey,
+)
 from stats.models import FollowAllClick
 
 logger = logging.getLogger(__name__)
@@ -185,6 +193,23 @@ def starter_packs(request):
             .order_by("created_at")
         )
 
+    # Accounts detected (at login) to have moved to this one and still owning
+    # starter packs, offered for a one-click take over.
+    detected_moves = []
+    if not request.user.is_anonymous:
+        detected_moves = list(
+            DetectedAccountMove.objects.filter(new_user=request.user)
+            .annotate(
+                pack_count=Count(
+                    "old_user__owned_starter_packs",
+                    filter=Q(old_user__owned_starter_packs__deleted_at__isnull=True),
+                )
+            )
+            .filter(pack_count__gt=0)
+            .select_related("old_user")
+            .order_by("created_at")
+        )
+
     return render(
         request,
         "starter_packs.html",
@@ -200,6 +225,7 @@ def starter_packs(request):
             "page_subheader": "",
             "starter_packs": page_obj,
             "pending_invitations": pending_invitations,
+            "detected_moves": detected_moves,
             "containing_username": request.GET.get("username", ""),
             "pack_languages": filter_languages,
             "selected_language": language,
@@ -543,6 +569,74 @@ def decline_invitation(request, starter_pack_slug):
     starter_pack = get_object_or_404(StarterPack, slug=starter_pack_slug, deleted_at__isnull=True)
     StarterPackInvitation.objects.filter(starter_pack=starter_pack, invited_user=request.user).delete()
     return redirect("starter_packs")
+
+
+class MovedAccountForm(forms.Form):
+    old_handle = forms.CharField(max_length=255)
+
+    def clean_old_handle(self):
+        parsed = parse_handle(self.cleaned_data["old_handle"])
+        if not parsed:
+            raise forms.ValidationError(_("Enter your old account as username@instance.org."))
+        user, domain = parsed
+        return user.lower(), domain.lower()
+
+
+@login_required
+def moved_account(request):
+    """Take over the starter packs of an account that moved to the logged-in one.
+
+    Reached from the detected-move banner (with the old handle prefilled) or by
+    typing the old handle. Either way the move is confirmed before anything changes;
+    see starter_packs.moves.
+    """
+    form = MovedAccountForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user, domain = form.cleaned_data["old_handle"]
+        old_handle = f"@{user}@{domain}"
+        account_access = request.user.accountaccess
+        old_user = User.objects.filter(username=old_handle).exclude(pk=request.user.pk).first()
+        packs = list(StarterPack.objects.filter(owners=old_user, deleted_at__isnull=True)) if old_user else []
+
+        error = None
+        if not packs:
+            error = _("%(handle)s doesn't own any starter packs.") % {"handle": old_handle}
+        else:
+            try:
+                if not has_moved_to(account_access, user, domain):
+                    error = _(
+                        "%(handle)s hasn't moved to %(current)s. Move your old account to this one first, then try again."
+                    ) % {"handle": old_handle, "current": request.user.username}
+            except MoveCheckError:
+                error = _("Your instance couldn't look up %(handle)s right now, please try again later.") % {
+                    "handle": old_handle
+                }
+
+        if error:
+            form.add_error("old_handle", error)
+        else:
+            transfer_starter_packs(packs, old_user, request.user)
+            logger.info("Moved %d starter packs from %s to %s", len(packs), old_handle, request.user.username)
+            messages.success(
+                request,
+                ngettext(
+                    "You now own %(count)d starter pack from %(handle)s.",
+                    "You now own %(count)d starter packs from %(handle)s.",
+                    len(packs),
+                )
+                % {"count": len(packs), "handle": old_handle},
+            )
+            return redirect(reverse("starter_packs") + "?tab=your")
+
+    return render(
+        request,
+        "moved_account.html",
+        {
+            "page": "starter_packs",
+            "page_title": _("Moved your account?"),
+            "form": form,
+        },
+    )
 
 
 @login_required

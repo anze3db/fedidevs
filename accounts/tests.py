@@ -9,7 +9,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 from model_bakery import baker
 
-from accounts.activitypub import _media_url, _profile_url, actor_to_account_defaults
+from accounts.activitypub import _media_url, _profile_url, actor_to_account_defaults, fetch_also_known_as
 from accounts.management.commands.crawler import Command as CrawlerCommand
 from accounts.management.commands.instances import process_instances
 from accounts.mastodon_api import parse_discoverable
@@ -805,3 +805,29 @@ class TestDailyJobWeeklyReport(SimpleTestCase):
         with self.assertLogs("accounts.tasks", level="ERROR"):
             commands = self.run_daily_job_on(timezone.datetime(2026, 11, 30, 1, tzinfo=timezone.UTC), call_command)
         self.assertEqual(commands[-1], "webfinger")
+
+
+@patch("accounts.activitypub.httpx.get")
+class TestFetchAlsoKnownAs(SimpleTestCase):
+    def response(self, status_code=200, json=None):
+        return httpx.Response(status_code, json=json, request=httpx.Request("GET", "https://new.example/users/dev"))
+
+    def test_list(self, get):
+        get.return_value = self.response(json={"id": "x", "alsoKnownAs": ["https://old.example/users/dev", 3]})
+        self.assertEqual(fetch_also_known_as("https://new.example/users/dev"), ["https://old.example/users/dev"])
+
+    def test_single_string(self, get):
+        get.return_value = self.response(json={"id": "x", "alsoKnownAs": "https://old.example/users/dev"})
+        self.assertEqual(fetch_also_known_as("https://new.example/users/dev"), ["https://old.example/users/dev"])
+
+    def test_no_aliases(self, get):
+        get.return_value = self.response(json={"id": "x"})
+        self.assertEqual(fetch_also_known_as("https://new.example/users/dev"), [])
+
+    def test_signed_fetch_required(self, get):
+        get.return_value = self.response(status_code=401, json={"error": "Request not signed"})
+        self.assertEqual(fetch_also_known_as("https://new.example/users/dev"), [])
+
+    def test_network_error(self, get):
+        get.side_effect = httpx.ConnectError("boom")
+        self.assertEqual(fetch_also_known_as("https://new.example/users/dev"), [])

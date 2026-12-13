@@ -261,6 +261,7 @@ urlpatterns = [
     ),
     path("s/<str:starter_pack_slug>/", starter_packs_views.share_starter_pack, name="share_starter_pack"),
     path("starter-packs/create/", starter_packs_views.create_starter_pack, name="create_starter_pack"),
+    path("starter-packs/moved-account/", starter_packs_views.moved_account, name="moved_account"),
     path(
         "starter-packs/<str:starter_pack_slug>/toggle/<int:account_id>/",
         starter_packs_views.toggle_account_to_starter_pack,

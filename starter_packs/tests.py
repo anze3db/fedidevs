@@ -12,10 +12,18 @@ from mastodon import MastodonNetworkError, MastodonNotFoundError, MastodonRateli
 from model_bakery import baker
 from potatoq.exceptions import Retry
 
+from accounts.misskey_api import MisskeyError
 from accounts.models import Account
-from starter_packs.models import MAX_OWNERS, MAX_PINNED_ACCOUNTS, StarterPackAccount, StarterPackInvitation
+from starter_packs.models import (
+    MAX_OWNERS,
+    MAX_PINNED_ACCOUNTS,
+    DetectedAccountMove,
+    StarterPackAccount,
+    StarterPackInvitation,
+)
+from starter_packs.moves import detect_account_moves
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
-from starter_packs.utils import FollowError, resolve_and_follow_account
+from starter_packs.utils import FollowError, mastodon_moved_to_id, resolve_and_follow_account
 from starter_packs.views import FOLLOW_BG_MIN_RETRY_DELAY, follow_bg
 from stats.models import FollowAllClick
 
@@ -1454,3 +1462,275 @@ class TestResolveAndFollowAccountRateLimit(TestCase):
         with self.assertRaises(FollowError) as ctx:
             resolve_and_follow_account(mastodon, account, self.instance)
         self.assertIsInstance(ctx.exception.__cause__, MastodonRatelimitError)
+
+
+class TestMovedAccount(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.instance = baker.make("mastodon_auth.Instance", url="new.example", software="")
+        cls.account = baker.make("accounts.Account", instance="new.example", account_id="42")
+        cls.user = baker.make("auth.User", username="@dev@new.example")
+        baker.make("mastodon_auth.AccountAccess", user=cls.user, account=cls.account, instance=cls.instance)
+
+        cls.old_user = baker.make("auth.User", username="@dev@old.example")
+        cls.co_owner = baker.make("auth.User")
+        cls.created_pack = baker.make("starter_packs.StarterPack", created_by=cls.old_user)
+        cls.created_pack.owners.add(cls.old_user)
+        cls.co_owned_pack = baker.make("starter_packs.StarterPack", created_by=cls.co_owner)
+        cls.co_owned_pack.owners.add(cls.co_owner, cls.old_user)
+        cls.other_pack = baker.make("starter_packs.StarterPack", created_by=cls.co_owner)
+        cls.other_pack.owners.add(cls.co_owner)
+        cls.url = reverse("moved_account")
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def mock_lookup(self, mastodon_cls, moved):
+        mastodon_cls.return_value.account_lookup.return_value = {"id": "7", "acct": "dev@old.example", "moved": moved}
+        return mastodon_cls.return_value
+
+    def test_requires_login(self):
+        self.client.logout()
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+
+    def test_page_renders(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your old account")
+
+    def test_linked_from_your_starter_packs_tab_only(self):
+        response = self.client.get(reverse("starter_packs") + "?tab=your")
+        self.assertContains(response, self.url)
+        response = self.client.get(reverse("starter_packs"))
+        self.assertNotContains(response, self.url)
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_takes_over_packs_of_moved_account(self, mastodon_cls):
+        mastodon = self.mock_lookup(mastodon_cls, {"id": "42", "acct": "dev"})
+        baker.make("starter_packs.StarterPackInvitation", starter_pack=self.co_owned_pack, invited_user=self.user)
+
+        response = self.client.post(self.url, {"old_handle": "@Dev@old.example"})
+
+        self.assertRedirects(response, reverse("starter_packs") + "?tab=your", fetch_redirect_response=False)
+        mastodon.account_lookup.assert_called_once_with(acct="dev@old.example")
+        self.assertEqual(list(self.created_pack.owners.all()), [self.user])
+        self.assertEqual(set(self.co_owned_pack.owners.all()), {self.co_owner, self.user})
+        self.assertEqual(list(self.other_pack.owners.all()), [self.co_owner])
+        self.created_pack.refresh_from_db()
+        self.co_owned_pack.refresh_from_db()
+        self.assertEqual(self.created_pack.created_by, self.user)
+        self.assertEqual(self.co_owned_pack.created_by, self.co_owner)
+        self.assertFalse(StarterPackInvitation.objects.filter(invited_user=self.user).exists())
+
+        response = self.client.get(response.url)
+        self.assertContains(response, "You now own 2 starter packs from @dev@old.example.")
+        self.assertContains(response, self.created_pack.title)
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_already_co_owner(self, mastodon_cls):
+        self.mock_lookup(mastodon_cls, {"id": "42"})
+        self.co_owned_pack.owners.add(self.user)
+
+        self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertEqual(set(self.co_owned_pack.owners.all()), {self.co_owner, self.user})
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_account_not_moved(self, mastodon_cls):
+        self.mock_lookup(mastodon_cls, None)
+
+        response = self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "hasn&#x27;t moved to @dev@new.example")
+        self.assertEqual(list(self.created_pack.owners.all()), [self.old_user])
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_account_moved_elsewhere(self, mastodon_cls):
+        self.mock_lookup(mastodon_cls, {"id": "99"})
+
+        response = self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertContains(response, "hasn&#x27;t moved to @dev@new.example")
+        self.assertEqual(list(self.created_pack.owners.all()), [self.old_user])
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_instance_error(self, mastodon_cls):
+        mastodon_cls.return_value.account_lookup.side_effect = MastodonNetworkError("boom")
+
+        response = self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertContains(response, "couldn&#x27;t look up @dev@old.example right now")
+        self.assertEqual(list(self.created_pack.owners.all()), [self.old_user])
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_old_account_owns_no_packs(self, mastodon_cls):
+        baker.make("auth.User", username="@nopacks@old.example")
+
+        for handle in ("nopacks@old.example", "unknown@old.example", "dev@new.example"):
+            response = self.client.post(self.url, {"old_handle": handle})
+            self.assertContains(response, "doesn&#x27;t own any starter packs")
+        mastodon_cls.assert_not_called()
+
+    def test_invalid_handle(self):
+        response = self.client.post(self.url, {"old_handle": "not a handle"})
+        self.assertContains(response, "Enter your old account as username@instance.org.")
+
+    @patch("starter_packs.utils.show_user")
+    def test_misskey(self, show_user):
+        self.instance.software = "sharkey"
+        self.instance.save()
+        show_user.return_value = {"id": "7", "movedTo": "42"}
+
+        response = self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertEqual(response.status_code, 302)
+        show_user.assert_called_once_with("new.example", self.user.accountaccess.access_token, "dev", "old.example")
+        self.assertEqual(list(self.created_pack.owners.all()), [self.user])
+
+    @patch("starter_packs.utils.show_user", side_effect=MisskeyError("boom"))
+    def test_misskey_error(self, show_user):
+        self.instance.software = "sharkey"
+        self.instance.save()
+
+        response = self.client.post(self.url, {"old_handle": "dev@old.example"})
+
+        self.assertContains(response, "couldn&#x27;t look up @dev@old.example right now")
+
+    def test_banner_for_detected_move(self):
+        baker.make("starter_packs.DetectedAccountMove", old_user=self.old_user, new_user=self.user)
+
+        response = self.client.get(reverse("starter_packs"))
+
+        self.assertContains(
+            response, "You moved here from <strong>@dev@old.example</strong>, which owns 2 starter packs."
+        )
+        self.assertContains(response, 'name="old_handle" value="@dev@old.example"')
+
+        self.client.force_login(self.co_owner)
+        response = self.client.get(reverse("starter_packs"))
+        self.assertNotContains(response, "You moved here from")
+
+    def test_no_banner_without_detected_move(self):
+        response = self.client.get(reverse("starter_packs"))
+        self.assertNotContains(response, "You moved here from")
+
+    def test_no_banner_once_old_account_owns_no_packs(self):
+        baker.make("starter_packs.DetectedAccountMove", old_user=self.co_owner, new_user=self.user)
+        self.co_owned_pack.owners.remove(self.co_owner)
+        self.other_pack.deleted_at = timezone.now()
+        self.other_pack.save()
+
+        response = self.client.get(reverse("starter_packs"))
+
+        self.assertNotContains(response, "You moved here from")
+
+    @patch("starter_packs.moves.Mastodon")
+    def test_take_over_from_banner_clears_detected_move(self, mastodon_cls):
+        self.mock_lookup(mastodon_cls, {"id": "42"})
+        baker.make("starter_packs.DetectedAccountMove", old_user=self.old_user, new_user=self.user)
+
+        response = self.client.post(self.url, {"old_handle": "@dev@old.example"})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(DetectedAccountMove.objects.exists())
+        self.assertEqual(list(self.created_pack.owners.all()), [self.user])
+
+
+@patch("starter_packs.moves.Mastodon")
+@patch("starter_packs.moves.fetch_also_known_as")
+class TestDetectAccountMoves(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        instance = baker.make("mastodon_auth.Instance", url="new.example", software="")
+        account = baker.make(
+            "accounts.Account", instance="new.example", account_id="42", activitypub_id="https://new.example/users/dev"
+        )
+        cls.user = baker.make("auth.User", username="@dev@new.example")
+        baker.make("mastodon_auth.AccountAccess", user=cls.user, account=account, instance=instance)
+
+        cls.old_user = cls.make_user("dev", "old.example")
+        pack = baker.make("starter_packs.StarterPack", created_by=cls.old_user)
+        pack.owners.add(cls.old_user)
+        cls.packless_user = cls.make_user("dev", "older.example")
+
+    @staticmethod
+    def make_user(username, domain):
+        user = baker.make("auth.User", username=f"@{username}@{domain}")
+        account = baker.make("accounts.Account", activitypub_id=f"https://{domain}/users/{username}")
+        baker.make("mastodon_auth.AccountAccess", user=user, account=account)
+        return user
+
+    def lookup(self, mastodon_cls, moved):
+        mastodon_cls.return_value.account_lookup.return_value = {"acct": "dev@old.example", "moved": moved}
+        return mastodon_cls.return_value
+
+    def test_records_confirmed_move(self, fetch_also_known_as, mastodon_cls):
+        fetch_also_known_as.return_value = ["https://old.example/users/dev", "https://older.example/users/dev"]
+        mastodon = self.lookup(mastodon_cls, {"id": "42"})
+
+        detect_account_moves(self.user.id)
+        detect_account_moves(self.user.id)
+
+        fetch_also_known_as.assert_called_with("https://new.example/users/dev")
+        # The alias without starter packs isn't worth asking the instance about.
+        mastodon.account_lookup.assert_called_with(acct="dev@old.example")
+        self.assertEqual(mastodon.account_lookup.call_count, 2)
+        move = DetectedAccountMove.objects.get()
+        self.assertEqual((move.old_user, move.new_user), (self.old_user, self.user))
+
+    def test_alias_that_moved_elsewhere(self, fetch_also_known_as, mastodon_cls):
+        fetch_also_known_as.return_value = ["https://old.example/users/dev"]
+        self.lookup(mastodon_cls, {"id": "99"})
+
+        detect_account_moves(self.user.id)
+
+        self.assertFalse(DetectedAccountMove.objects.exists())
+
+    def test_instance_error(self, fetch_also_known_as, mastodon_cls):
+        fetch_also_known_as.return_value = ["https://old.example/users/dev"]
+        mastodon_cls.return_value.account_lookup.side_effect = MastodonNetworkError("boom")
+
+        detect_account_moves(self.user.id)
+
+        self.assertFalse(DetectedAccountMove.objects.exists())
+
+    def test_no_aliases(self, fetch_also_known_as, mastodon_cls):
+        fetch_also_known_as.return_value = []
+
+        detect_account_moves(self.user.id)
+
+        mastodon_cls.assert_not_called()
+        self.assertFalse(DetectedAccountMove.objects.exists())
+
+
+class TestMastodonMovedToId(TestCase):
+    def test_moved(self):
+        mastodon = Mock()
+        mastodon.account_lookup.return_value = {"acct": "dev@old.example", "moved": {"id": 42}}
+        self.assertEqual(mastodon_moved_to_id(mastodon, "new.example", "dev", "old.example"), "42")
+
+    def test_not_moved(self):
+        mastodon = Mock()
+        mastodon.account_lookup.return_value = {"acct": "dev@old.example", "moved": None}
+        self.assertIsNone(mastodon_moved_to_id(mastodon, "new.example", "dev", "old.example"))
+
+    def test_local_account(self):
+        mastodon = Mock()
+        mastodon.account_lookup.return_value = {"acct": "old", "moved": {"id": "42"}}
+        self.assertEqual(mastodon_moved_to_id(mastodon, "new.example", "old", "new.example"), "42")
+        mastodon.account_lookup.assert_called_once_with(acct="old")
+
+    def test_falls_back_to_search(self):
+        mastodon = Mock()
+        mastodon.account_lookup.side_effect = MastodonNotFoundError("nope")
+        mastodon.account_search.return_value = [{"acct": "Dev@old.example", "moved": {"id": "42"}}]
+        self.assertEqual(mastodon_moved_to_id(mastodon, "new.example", "dev", "old.example"), "42")
+        mastodon.account_search.assert_called_once_with(q="@dev@old.example", resolve=True, limit=1)
+
+    def test_search_finds_someone_else(self):
+        mastodon = Mock()
+        mastodon.account_lookup.side_effect = MastodonNotFoundError("nope")
+        mastodon.account_search.return_value = [{"acct": "other@old.example", "moved": {"id": "42"}}]
+        self.assertIsNone(mastodon_moved_to_id(mastodon, "new.example", "dev", "old.example"))
