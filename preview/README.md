@@ -24,9 +24,11 @@ The preview requires JavaScript and WebAssembly. A viewer that blocks either sho
 
 ## GitHub Pages
 
-Same-repository PRs automatically publish at `https://anze3db.github.io/fedidevs/pr-<number>/`. The build uses the PR merge commit. The publishing job copies only the generated HTML into the dedicated `gh-pages` branch, then deploys the entire branch through Pages (source set to GitHub Actions). Closing a PR removes its directory from the next deployment. Past versions remain in Git history.
+Opening, reopening or pushing to a PR builds a standalone preview, including for drafts and forks. The **Browser preview** workflow summary links to a seven-day download. Extract the archive and open `index.html`. GitHub may require approval before running a contributor's workflow.
 
-These are public previews. All paths share an origin, so only trusted repository branches are eligible. Never include secrets or real user data. The build job has read-only repository access. The deployment job never executes the generated page.
+Same-repository PRs except Dependabot automatically publish at `https://anze3db.github.io/fedidevs/pr-<number>/`. The build uses the PR merge commit. The publishing job copies only the generated HTML into the dedicated `gh-pages` branch, then deploys the entire branch through Pages (source set to GitHub Actions). Closing a PR removes its directory from the next deployment. Past versions remain in Git history.
+
+These are public previews. All paths share an origin, so only trusted repository branches are eligible. Never include secrets or real user data. Fork and Dependabot builds stop at the downloadable artifact. The build job has read-only repository access. The deployment job never executes the generated page.
 
 ## Click-to-start artifact
 

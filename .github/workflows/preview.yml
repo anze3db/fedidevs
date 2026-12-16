@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,17 +19,24 @@ jobs:
       - run: uv sync --locked
       - run: npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts pyodide@314.0.8
       - run: .venv/bin/python preview/build.py "$RUNNER_TEMP/runtime/node_modules/pyodide" "$RUNNER_TEMP/index.html"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preview
           path: ${{ runner.temp }}/index.html
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+      - name: Link the standalone preview
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: echo "[Download preview]($URL) and open index.html after extracting the archive." >> "$GITHUB_STEP_SUMMARY"
 
   publish:
+    # Only trusted branches can publish executable HTML on our shared Pages origin.
     needs: build
     if: >-
       !cancelled() && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       (needs.build.result == 'success' || github.event.action == 'closed')
     runs-on: ubuntu-latest
     # Pages replaces the entire site. Serialize the read, update and deployment.
