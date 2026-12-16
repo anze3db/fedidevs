@@ -44,6 +44,7 @@ jobs:
       group: fedidevs-preview-site
       queue: max
     permissions:
+      actions: read
       contents: write
       pull-requests: read
       pages: write
@@ -87,10 +88,27 @@ jobs:
             git push origin HEAD:gh-pages
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - id: site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: steps.update.outputs.deploy
         with:
           path: .
+      # The upload can finish before deploy-pages can find it in the run's artifact list.
+      - name: Wait for Pages artifact metadata
+        if: steps.update.outputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.site.outputs.artifact_id }}
+        run: |
+          for attempt in {1..20}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+                --jq '.artifacts[].id' | grep -Fxq "$ARTIFACT_ID"; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Pages artifact $ARTIFACT_ID did not appear in the run."
+          exit 1
       - id: deploy
         if: steps.update.outputs.deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
