@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">
+<title>Fedidevs · Browser preview</title>
+<style>
+#page {padding-bottom:110px}
+#demo {position:fixed;bottom:0;left:0;right:0;z-index:1000;background:#18223c;color:white;padding:10px 16px;font:14px system-ui;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#demo button {cursor:pointer;border:1px solid #8794b1;border-radius:6px;padding:4px 10px}
+#notice {max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<body>
+<div id="demo"><strong>Fedidevs · Local demo</strong>
+<button id="back">Back</button><button data-url="/starter-packs/">Packs</button>
+<button data-url="/python/">Developers</button><button data-url="/conferences/">Conferences</button>
+<button id="reset">Reset</button><span id="notice">Starting Python and Django…</span></div>
+<div id="page"></div>
+<script type="module">
+/*PYODIDE*/
+const payload = /*DATA*/;
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function inflate(s) {
+    const stream = new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).arrayBuffer();
+}
+const notice = document.querySelector("#notice");
+const page = document.querySelector("#page");
+const stack = [];
+let visit, assets, current = "/starter-packs/";
+function fail(error) {
+    notice.textContent = String(error);
+    console.error(error);
+}
+function show(path, data, remember = true) {
+    try {
+        const url = new URL(path, "https://demo.invalid" + current);
+        if (url.origin !== "https://demo.invalid") {
+            notice.textContent = "External links are disabled in this demo.";
+            return;
+        }
+        const result = JSON.parse(visit(url.pathname + url.search, data));
+        if (result.error || result.status >= 400) {
+            notice.textContent = result.error || "Unavailable in this demo (" + result.status + ")";
+            return;
+        }
+        if (remember && current !== result.path) stack.push(current);
+        current = result.path;
+        const template = document.createElement("template");
+        template.innerHTML = result.html;
+        template.content.querySelectorAll("script,link,meta,title,iframe").forEach(el => el.remove());
+        template.content.querySelectorAll("img").forEach(img => {
+            const src = img.getAttribute("src");
+            if (src?.startsWith("/avatar/")) {
+                const i = Number(src.split("/").pop());
+                img.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="hsl(${i*137} 52% 39%)"/><text x="50" y="67" text-anchor="middle" fill="white" font-size="50" font-family="system-ui">${"MLAJNSIELMAU"[i]}</text></svg>`);
+            } else if (assets[src]) img.src = assets[src];
+            else img.removeAttribute("src");
+        });
+        document.body.className = result.html.match(/<body class="([^"]+)"/)?.[1] || "";
+        page.replaceChildren(template.content);
+        notice.textContent = "Signed in as Mira · Changes reset on reload";
+        window.scrollTo(0,0);
+    } catch (error) { fail(error); }
+}
+document.addEventListener("click", event => {
+    const el = event.target.closest("a,button,[hx-post]");
+    if (!el || !visit) return;
+    if (el.id === "back") return show(stack.pop() || "/", undefined, false);
+    if (el.id === "reset") return location.reload();
+    if (el.dataset.url) return show(el.dataset.url);
+    if (el.id === "language-show-more") {
+        page.querySelectorAll(".language-extra").forEach(option => option.classList.remove("hidden"));
+        el.hidden = true;
+    }
+    if (el.dataset.dropdownToggle) document.getElementById(el.dataset.dropdownToggle)?.classList.toggle("hidden");
+    if (el.hasAttribute("hx-post")) {
+        event.preventDefault();
+        const y = scrollY;
+        try {
+            const result = JSON.parse(visit(el.getAttribute("hx-post"), "{}"));
+            if (result.error || result.status >= 400) {
+                notice.textContent = result.error || "Unavailable in this demo";
+                return;
+            }
+            show(result.redirect || current);
+            if (!result.redirect) window.scrollTo(0, y);
+        } catch (error) { fail(error); }
+        return;
+    }
+    if (el.matches("a")) {
+        event.preventDefault();
+        show(el.getAttribute("href"));
+    }
+});
+document.addEventListener("input", event => {
+    if (event.target.id === "language-filter") {
+        for (const option of page.querySelectorAll(".language-option")) {
+            option.classList.toggle("hidden", !option.dataset.langName.includes(event.target.value.toLowerCase()));
+        }
+    }
+});
+document.addEventListener("change", event => {
+    if (event.target.matches("select[hx-get]")) event.target.form.requestSubmit();
+});
+document.addEventListener("submit", event => {
+    event.preventDefault();
+    const form = event.target;
+    const params = new URLSearchParams(new FormData(form, event.submitter));
+    const action = form.getAttribute("action") || current;
+    if (form.method === "post") {
+        const body = Object.fromEntries([...params.keys()].map(k => [k, params.getAll(k)]));
+        show(action, JSON.stringify(body));
+    } else show(action.split("?")[0] + "?" + params);
+});
+try {
+    const wasm = await inflate(payload.wasm);
+    globalThis.fetch = async url => {
+        if (String(url).endsWith("pyodide.asm.wasm")) return new Response(wasm,{headers:{"Content-Type":"application/wasm"}});
+        if (String(url).endsWith("python_stdlib.zip")) return new Response(bytes(payload.stdlib));
+        throw Error("Offline request: " + url);
+    };
+    const py = await loadPyodide({indexURL:"https://demo.invalid/",lockFileContents:payload.lock,createPyodideModule:_createPyodideModule});
+    py.unpackArchive(bytes(payload.app),"zip");
+    py.runPython("from runtime import visit");
+    visit = py.globals.get("visit");
+    assets = JSON.parse(new TextDecoder().decode(await inflate(payload.assets)));
+    const style = document.createElement("style");
+    style.textContent = assets["/static/css/dist/styles.css"];
+    document.head.append(style);
+    show(current);
+} catch (error) { fail(error); }
+</script>
+</body>
+</html>

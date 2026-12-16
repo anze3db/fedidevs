@@ -1,0 +1,19 @@
+# Fedidevs in one HTML file
+
+Run from the repository root with the project's locked dependencies installed, Node, and system UTC zoneinfo (Linux or macOS).
+
+```sh
+uv sync --locked
+npm install --prefix /tmp/fedipreview pyodide@314.0.8 playwright
+.venv/bin/python preview/build.py /tmp/fedipreview/node_modules/pyodide /tmp/fedipreview/demo.html
+/tmp/fedipreview/node_modules/.bin/playwright install chromium
+NODE_PATH=/tmp/fedipreview/node_modules node preview/smoke.cjs /tmp/fedipreview/demo.html
+```
+
+Open the generated file directly in Chromium. The first load unpacks Python and Django on the main thread. The preview signs in as Mira and creates twelve synthetic accounts, six packs and a conference. Try creating a pack, selecting accounts, reviewing and publishing. Use Back in the demo bar. Reload to discard all changes.
+
+The shell embeds Pyodide, the Python standard library, selected packages, Django code, templates, compiled CSS and images. The build adapts copies of the models and views for SQLite, skips service imports and disables Django's development-version Git probe. The locked Pyodide loader and source transformations are version-sensitive. Run the offline smoke test after upgrades.
+
+Django's test client keeps the session and dispatches requests synchronously in memory. This bypasses normal network and CSRF handling. Never serve the preview runtime as a backend or include real data. The build does not read the site's settings, database, uploads or .env.
+
+This prototype covers directory browsing and starter packs. PostgreSQL arrays and full-text queries use JSON and substring matching. The shell handles links, forms and selected HTMX actions, and skips page scripts. Charts, some menus, federation, OAuth, email delivery, background jobs and generated share images are outside the demo.
