@@ -207,27 +207,3 @@ def visit(path, body=None):
             "redirect": response.get("HX-Redirect"),
         }
     )
-
-
-if __name__ == "__main__":
-    paths = [
-        "/starter-packs/",
-        "/starter-packs/?tab=your",
-        "/starter-packs/?tab=containing",
-        "/?q=",
-        "/python/",
-        "/django/",
-        "/rust/",
-        "/linux/",
-        "/javascript/",
-        "/react/",
-        "/conferences/",
-        "/python-sea/",
-        "/faq/",
-        *(f"/s/{pack.slug}/" for pack in StarterPack.objects.all()),
-    ]
-    pages = {path: json.loads(visit(path)) for path in paths}
-    for path, page in pages.items():
-        if page["status"] != 200:
-            raise ValueError(path)
-    print(json.dumps(pages))  # noqa: T201

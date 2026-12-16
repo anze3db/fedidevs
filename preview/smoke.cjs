@@ -49,31 +49,17 @@ const assert = require("node:assert/strict");
                 frame.srcdoc = src.replace(" 'wasm-unsafe-eval'", "");
             }, html);
             const frame = host.frameLocator("iframe");
-            await frame.locator("#notice").filter({hasText:"Read-only preview"}).waitFor({timeout:10000});
-            await frame.locator('a[href="/s/demo-0/"]').first().click();
-            assert.match(await frame.locator("#page").innerText(), /Mira Chen/);
-            await frame.locator('[data-url="/conferences/"]').click();
-            await frame.locator('a[href="/python-sea/"]').first().click();
-            assert.match(await frame.locator("#page").innerText(), /Python by the Sea/);
-            console.log("Restricted viewer passed");
+            const message = frame.getByRole("status");
+            await message.filter({hasText:"WebAssembly is unavailable"}).waitFor({timeout:10000});
+            assert.equal(await frame.locator("#demo").isVisible(), false);
+            assert.doesNotMatch(await frame.locator("#page").innerText(), /Python & Django/);
+            console.log("Blocked WebAssembly message passed");
 
             await host.setContent('<iframe sandbox="" width="800" height="1000"></iframe>');
             await host.locator("iframe").evaluate((frame, src) => { frame.srcdoc = src; }, html);
-            const directory = host.frameLocator("iframe").locator("#directory");
-            await directory.getByText("Python & Django", {exact:true}).first().click();
-            assert.match(await directory.innerText(), /Mira Chen/);
-            await directory.getByText("Conferences", {exact:true}).click();
-            assert.match(await directory.innerText(), /Python by the Sea/);
-            await directory.getByText("Your packs", {exact:true}).click();
-            assert.match(await directory.innerText(), /Python & Django/);
-            console.log("Script-free viewer passed");
-
-            const lite = readFileSync(process.argv[2].replace(/\.html$/, ".lite.html"), "utf8");
-            assert.ok(!lite.includes("<script"));
-            await host.locator("iframe").evaluate((frame, src) => { frame.srcdoc = src; }, lite);
-            await directory.getByText("Python developers", {exact:true}).click();
-            assert.match(await directory.innerText(), /Mira Chen/);
-            console.log("Lite preview passed");
+            assert.equal(await message.innerText(), "JavaScript and WebAssembly are required to run this preview.");
+            assert.equal(await frame.locator("#demo").isVisible(), false);
+            console.log("Disabled JavaScript message passed");
 
             if (process.argv.includes("--artifact")) {
                 const artifact = readFileSync(process.argv[2].replace(/\.html$/, ".artifact.html"), "utf8");
@@ -82,7 +68,7 @@ const assert = require("node:assert/strict");
                 await host.locator("iframe").evaluate((el, html) => { el.srcdoc = html; }, artifact);
                 await frame.getByRole("button", {name: "Start Django"}).click();
                 const status = frame.locator("#notice");
-                await status.filter({hasText: /Django live|Read-only preview/}).waitFor({timeout:30000});
+                await status.filter({hasText: "Django live"}).waitFor({timeout:30000});
                 assert.match(await status.innerText(), /Django live/);
                 await frame.locator('a[href="/starter-packs/create/"]').click();
                 await frame.locator("#title").fill("Artifact test");
@@ -91,6 +77,13 @@ const assert = require("node:assert/strict");
                 await frame.locator("input[hx-post]:visible").first().click();
                 assert.match(await frame.locator("#page").innerText(), /1 account in your starter pack/);
                 console.log("Interactive artifact passed");
+                await host.locator("iframe").evaluate((el, src) => {
+                    el.srcdoc = src.replace(" 'wasm-unsafe-eval'", "");
+                }, artifact);
+                await frame.getByRole("button", {name: "Start Django"}).click();
+                await message.filter({hasText:"WebAssembly is unavailable"}).waitFor({timeout:10000});
+                assert.equal(await frame.getByRole("button", {name:"Start Django"}).count(), 0);
+                console.log("Restricted artifact passed");
             }
         } catch (error) {
             console.error((await notice.innerText()).slice(-800));

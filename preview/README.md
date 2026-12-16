@@ -20,13 +20,7 @@ This prototype covers directory browsing and starter packs. PostgreSQL arrays an
 
 ## Restricted viewers
 
-Some HTML viewers allow JavaScript but block WebAssembly. In that case the demo stays in read-only mode with Django-rendered snapshots of the seeded directory, individual packs, developer lists and conferences. The first directory is plain HTML with CSS tabs, so it remains browsable even if scripts never run. The build also writes a smaller `demo.lite.html` containing only this read-only directory. The smoke test exercises both modes, including a sandboxed frame with WebAssembly disabled.
-
-To retrieve the full standalone file from PR #264 without rebuilding, run the following with GitHub CLI and open the resulting file in a browser that allows WebAssembly.
-
-```sh
-gh api repos/anze3db/fedidevs/pulls/264/artifacts/1 --jq .artifact.body > Fedidevs.html
-```
+The preview requires JavaScript and WebAssembly. A viewer that blocks either shows a requirements message. For PR #264, open the [GitHub Pages preview](https://anze3db.github.io/fedidevs/pr-264/) directly.
 
 ## GitHub Pages
 
@@ -36,4 +30,4 @@ These are public previews. All paths share an origin, so only trusted repository
 
 ## Click-to-start artifact
 
-Append `--artifact` to both the build and smoke commands to generate and test `demo.artifact.html`. This experimental version keeps the rendered directory visible until the reviewer presses **Start Django**. It bundles the startup code in the click handler for viewers that insert HTML without running script elements. It still needs JavaScript and WebAssembly permission. Look for **Django live** before editing. All form data stays in the in-memory Django client.
+Append `--artifact` to both the build and smoke commands to generate and test `demo.artifact.html`. This experimental version shows the runtime requirements until the reviewer presses **Start Django**. It bundles the startup code in the click handler for viewers that insert HTML without running script elements. It still needs JavaScript and WebAssembly permission. Look for **Django live** before editing. All form data stays in the in-memory Django client.

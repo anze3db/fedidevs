@@ -7,31 +7,32 @@
 <title>Fedidevs · Browser preview</title>
 <style>
 /*CSS*/
-#directory {min-height:100vh}
-#directory header {padding:20px;max-width:960px;margin:auto}
-#directory nav {display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-#directory label[for] {cursor:pointer}
-#directory nav label {background:#244fc1;color:white;padding:8px 14px;border-radius:8px}
-#directory > input {position:absolute;opacity:0;pointer-events:none}
-#directory > div {display:none;margin:auto;max-width:960px;padding:0 20px 20px}
-#directory > input:checked + div {display:block}
-#directory .starter_packs_content > div {grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
-#page:has(#directory) {padding:0}
-body:has(#directory) #demo {display:none}
-
+#startup {margin:12vh auto;padding:24px;max-width:520px;text-align:center;font:17px/1.6 system-ui}
+#startup h1 {font-size:24px;font-weight:700}
+#startup p {margin:12px 0 20px}
+#demo[hidden] {display:none}
 #page {padding-bottom:110px}
 #demo {position:fixed;bottom:0;left:0;right:0;z-index:1000;background:#18223c;color:white;padding:10px 16px;font:14px system-ui;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #demo button {cursor:pointer;border:1px solid #8794b1;border-radius:6px;padding:4px 10px}
 #notice {max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <body>
-<div id="demo"><strong>Fedidevs · Local demo</strong>
+<div id="demo" hidden><strong>Fedidevs · Local demo</strong>
 <button id="back">Back</button><button data-url="/starter-packs/">Packs</button>
 <button data-url="/python/">Developers</button><button data-url="/conferences/">Conferences</button>
 <button id="reset">Reset</button><span id="notice">Starting Fedidevs…</span></div>
-<div id="page"><!--DIRECTORY--></div>
+<div id="page">
+    <main id="startup">
+        <h1>Fedidevs preview</h1>
+        <p role="status">JavaScript and WebAssembly are required to run this preview.</p>
+        <!--START-->
+    </main>
+</div>
 <script>
 (async () => {
+const message = document.querySelector("#startup p");
+message.textContent = "Starting Django…";
+document.querySelector("#startup button")?.remove();
 const payload = /*DATA*/;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function inflate(s) {
@@ -41,10 +42,10 @@ async function inflate(s) {
 const notice = document.querySelector("#notice");
 const page = document.querySelector("#page");
 const stack = [];
-let visit, assets, statusText, current = "/starter-packs/";
+let visit, assets, current = "/starter-packs/";
 function fail(error) {
     notice.textContent = String(error);
-    document.querySelector("#demo").style.display = "flex";
+    message.textContent = "The preview could not start. Please reload and try again.";
     console.error(error);
 }
 function show(path, data, remember = true) {
@@ -74,13 +75,14 @@ function show(path, data, remember = true) {
         });
         document.body.className = result.html.match(/<body class="([^"]+)"/)?.[1] || "";
         page.replaceChildren(template.content);
-        notice.textContent = statusText;
+        document.querySelector("#demo").hidden = false;
+        notice.textContent = "Django live · Signed in as Mira · Changes reset on reload";
         window.scrollTo(0,0);
     } catch (error) { fail(error); }
 }
 document.addEventListener("click", event => {
     const el = event.target.closest("a,button,[hx-post]");
-    if (!el || !visit || el.closest("#directory")) return;
+    if (!el || !visit) return;
     // The preview has no HTTP endpoint. Send form values directly to local Django.
     if (el.type === "submit" && el.form) {
         event.preventDefault();
@@ -141,8 +143,6 @@ async function decode(data) {
 }
 
 async function startDjango() {
-    // When CSP blocks compilation, Pyodide can leave its startup promise pending.
-    await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));
     const wasm = await inflate(payload.wasm);
     globalThis.fetch = async url => {
         if (String(url).endsWith("pyodide.asm.wasm")) return new Response(wasm,{headers:{"Content-Type":"application/wasm"}});
@@ -158,27 +158,19 @@ async function startDjango() {
     return py.globals.get("visit");
 }
 
+// Check before loading Pyodide, which can hang when a viewer blocks compilation.
+try {
+    await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));
+} catch {
+    message.textContent = "JavaScript and WebAssembly are required to run this preview. WebAssembly is unavailable in this viewer.";
+    return;
+}
+
 try {
     assets = await decode(payload.assets);
-
-    const pages = await decode(payload.snapshots);
-    visit = (path, body) => {
-        if (path === "/" || path === "/starter-packs/?tab=community") path = "/starter-packs/";
-        if (!body && pages[path]) return JSON.stringify(pages[path]);
-        return JSON.stringify({error:"Read-only preview · Open the standalone HTML for editing and search."});
-    };
-    statusText = "Starting Django · Browse while it loads";
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("Startup timed out")), 20000));
+    visit = await Promise.race([startDjango(), timeout]);
     show(current);
-    try {
-        const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("Startup timed out")), 20000));
-        visit = await Promise.race([startDjango(), timeout]);
-        statusText = "Django live · Signed in as Mira · Changes reset on reload";
-        show(current, undefined, false);
-    } catch (error) {
-        console.warn(error);
-        statusText = "Read-only preview · " + String(error).slice(0, 240);
-        notice.textContent = statusText;
-    }
 } catch (error) { fail(error); }
 })();
 </script>

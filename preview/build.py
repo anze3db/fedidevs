@@ -10,11 +10,8 @@ import re
 import subprocess
 import sys
 import sysconfig
-import tempfile
 import zipfile
 from pathlib import Path
-
-from static_preview import directory
 
 HERE = Path(__file__).parent
 SITE = Path(sysconfig.get_path("purelib"))
@@ -111,15 +108,6 @@ def bundle():
     return archive.getvalue()
 
 
-def snapshots(app):
-    """Render the same seeded views for frames where WebAssembly is unavailable."""
-    with tempfile.TemporaryDirectory() as work:
-        with zipfile.ZipFile(io.BytesIO(app)) as archive:
-            archive.extractall(work)
-        result = subprocess.check_output([sys.executable, "-S", "runtime.py"], cwd=work)
-    return result
-
-
 def encode(data):
     return base64.b64encode(data).decode()
 
@@ -128,19 +116,16 @@ def compressed(data):
     return encode(gzip.compress(data, mtime=0))
 
 
-assets = {"/static/css/dist/styles.css": Path("theme/static/css/dist/styles.css").read_text()}
+assets = {}
 for file in [
     Path("static/logo.png"),
     *Path("static/languages").glob("*.png"),
     *Path("static/frameworks").glob("*.png"),
 ]:
     assets["/" + str(file)] = "data:image/png;base64," + encode(file.read_bytes())
-app = bundle()
-rendered = snapshots(app)
-css = assets.pop("/static/css/dist/styles.css")
+css = Path("theme/static/css/dist/styles.css").read_text()
 payload = {
-    "app": encode(app),
-    "snapshots": compressed(rendered),
+    "app": encode(bundle()),
     "assets": compressed(json.dumps(assets).encode()),
     "stdlib": encode((RUNTIME / "python_stdlib.zip").read_bytes()),
     "wasm": compressed((RUNTIME / "pyodide.asm.wasm").read_bytes()),
@@ -150,8 +135,6 @@ loader = (RUNTIME / "pyodide.mjs").read_text().split("export{")[0]
 module = (RUNTIME / "pyodide.asm.mjs").read_text().split("export default _createPyodideModule;")[0]
 shell = (HERE / "shell.html.in").read_text()
 shell = shell.replace("/*CSS*/", css)
-shell = shell.replace("<!--DIRECTORY-->", directory(json.loads(rendered)))
-OUTPUT.with_suffix(".lite.html").write_text(shell.partition("<script>")[0] + "</body></html>\n")
 shell = shell.replace("/*PYODIDE*/", loader + "\nconst loadPyodide = dt;\n" + module)
 OUTPUT.write_text(shell.replace("/*DATA*/", json.dumps(payload)))
 
@@ -174,6 +157,6 @@ if "--artifact" in sys.argv[3:]:
     """
     button = f"""<button type="button" style="background:#244fc1;color:white;padding:10px 18px;border-radius:8px;cursor:pointer"
         onclick="{html.escape(handler)}">Start Django</button>"""
-    page = page.replace("<header>", f"<header>{button} · ", 1)
+    page = page.replace("<!--START-->", button)
     data = html.escape(json.dumps(payload), quote=False)
     OUTPUT.with_suffix(".artifact.html").write_text(page + f'<div hidden id="bundle">{data}</div></body></html>\n')
