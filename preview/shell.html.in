@@ -44,6 +44,7 @@ const stack = [];
 let visit, assets, statusText, current = "/starter-packs/";
 function fail(error) {
     notice.textContent = String(error);
+    document.querySelector("#demo").style.display = "flex";
     console.error(error);
 }
 function show(path, data, remember = true) {
@@ -80,6 +81,12 @@ function show(path, data, remember = true) {
 document.addEventListener("click", event => {
     const el = event.target.closest("a,button,[hx-post]");
     if (!el || !visit || el.closest("#directory")) return;
+    // The preview has no HTTP endpoint. Send form values directly to local Django.
+    if (el.type === "submit" && el.form) {
+        event.preventDefault();
+        if (el.form.reportValidity()) renderForm(el.form, el);
+        return;
+    }
     if (el.id === "back") return show(stack.pop() || "/", undefined, false);
     if (el.id === "reset") return location.reload();
     if (el.dataset.url) return show(el.dataset.url);
@@ -115,18 +122,20 @@ document.addEventListener("input", event => {
     }
 });
 document.addEventListener("change", event => {
-    if (event.target.matches("select[hx-get]")) event.target.form.requestSubmit();
+    if (event.target.matches("select[hx-get]")) renderForm(event.target.form);
 });
 document.addEventListener("submit", event => {
     event.preventDefault();
-    const form = event.target;
-    const params = new URLSearchParams(new FormData(form, event.submitter));
+    renderForm(event.target, event.submitter);
+});
+function renderForm(form, submitter) {
+    const params = new URLSearchParams(new FormData(form, submitter));
     const action = form.getAttribute("action") || current;
     if (form.method === "post") {
         const body = Object.fromEntries([...params.keys()].map(k => [k, params.getAll(k)]));
         show(action, JSON.stringify(body));
     } else show(action.split("?")[0] + "?" + params);
-});
+}
 async function decode(data) {
     return JSON.parse(new TextDecoder().decode(await inflate(data)));
 }
@@ -163,11 +172,11 @@ try {
     try {
         const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("Startup timed out")), 20000));
         visit = await Promise.race([startDjango(), timeout]);
-        statusText = "Signed in as Mira · Changes reset on reload";
+        statusText = "Django live · Signed in as Mira · Changes reset on reload";
         show(current, undefined, false);
     } catch (error) {
         console.warn(error);
-        statusText = "Read-only preview · Django unavailable here. Open the standalone HTML for editing.";
+        statusText = "Read-only preview · " + String(error).slice(0, 240);
         notice.textContent = statusText;
     }
 } catch (error) { fail(error); }

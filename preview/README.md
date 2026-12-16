@@ -33,3 +33,7 @@ gh api repos/anze3db/fedidevs/pulls/264/artifacts/1 --jq .artifact.body > Fedide
 Same-repository PRs automatically publish at `https://anze3db.github.io/fedidevs/pr-<number>/`. The build uses the PR merge commit. The publishing job copies only the generated HTML into the dedicated `gh-pages` branch, then deploys the entire branch through Pages (source set to GitHub Actions). Closing a PR removes its directory from the next deployment. Past versions remain in Git history.
 
 These are public previews. All paths share an origin, so only trusted repository branches are eligible. Never include secrets or real user data. The build job has read-only repository access. The deployment job never executes the generated page.
+
+## Click-to-start artifact
+
+Append `--artifact` to both the build and smoke commands to generate and test `demo.artifact.html`. This experimental version keeps the rendered directory visible until the reviewer presses **Start Django**. It bundles the startup code in the click handler for viewers that insert HTML without running script elements. It still needs JavaScript and WebAssembly permission. Look for **Django live** before editing. All form data stays in the in-memory Django client.

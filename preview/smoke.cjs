@@ -74,6 +74,24 @@ const assert = require("node:assert/strict");
             await directory.getByText("Python developers", {exact:true}).click();
             assert.match(await directory.innerText(), /Mira Chen/);
             console.log("Lite preview passed");
+
+            if (process.argv.includes("--artifact")) {
+                const artifact = readFileSync(process.argv[2].replace(/\.html$/, ".artifact.html"), "utf8");
+                await host.setContent('<iframe sandbox="allow-scripts" width="800" height="1000"></iframe>');
+                host.on("pageerror", console.error);
+                await host.locator("iframe").evaluate((el, html) => { el.srcdoc = html; }, artifact);
+                await frame.getByRole("button", {name: "Start Django"}).click();
+                const status = frame.locator("#notice");
+                await status.filter({hasText: /Django live|Read-only preview/}).waitFor({timeout:30000});
+                assert.match(await status.innerText(), /Django live/);
+                await frame.locator('a[href="/starter-packs/create/"]').click();
+                await frame.locator("#title").fill("Artifact test");
+                await frame.locator("#description").fill("Created inside a sandboxed frame");
+                await frame.locator('form[method="post"] button[type="submit"]:visible').click();
+                await frame.locator("input[hx-post]:visible").first().click();
+                assert.match(await frame.locator("#page").innerText(), /1 account in your starter pack/);
+                console.log("Interactive artifact passed");
+            }
         } catch (error) {
             console.error((await notice.innerText()).slice(-800));
             throw error;

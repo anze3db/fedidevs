@@ -3,6 +3,7 @@
 import ast
 import base64
 import gzip
+import html
 import io
 import json
 import re
@@ -151,8 +152,28 @@ shell = (HERE / "shell.html.in").read_text()
 shell = shell.replace("/*CSS*/", css)
 shell = shell.replace("<!--DIRECTORY-->", directory(json.loads(rendered)))
 OUTPUT.with_suffix(".lite.html").write_text(shell.partition("<script>")[0] + "</body></html>\n")
-OUTPUT.write_text(
-    shell.replace("/*PYODIDE*/", loader + "\nconst loadPyodide = dt;\n" + module).replace(
-        "/*DATA*/", json.dumps(payload)
-    )
-)
+shell = shell.replace("/*PYODIDE*/", loader + "\nconst loadPyodide = dt;\n" + module)
+OUTPUT.write_text(shell.replace("/*DATA*/", json.dumps(payload)))
+
+if "--artifact" in sys.argv[3:]:
+    # Some viewers insert HTML fragments without running script elements. Bundle the
+    # startup code as a user-initiated handler, with the data kept separate.
+    page, scripts = shell.split("<script>\n", 1)
+    app, runtime = scripts.split('</script>\n<script type="module">\n')
+    runtime = runtime.split("</script>")[0].replace("import.meta.url", '"https://demo.invalid/"')
+    app = app.replace("/*DATA*/", 'JSON.parse(document.getElementById("bundle").textContent)')
+    handler = f"""
+        // Inline handlers resolve document.URL before the browser URL constructor.
+        const URL = window.URL;
+        this.disabled = true;
+        this.textContent = "Starting Django…";
+        (() => {{
+            {runtime}
+        }})();
+        {app}
+    """
+    button = f"""<button type="button" style="background:#244fc1;color:white;padding:10px 18px;border-radius:8px;cursor:pointer"
+        onclick="{html.escape(handler)}">Start Django</button>"""
+    page = page.replace("<header>", f"<header>{button} · ", 1)
+    data = html.escape(json.dumps(payload), quote=False)
+    OUTPUT.with_suffix(".artifact.html").write_text(page + f'<div hidden id="bundle">{data}</div></body></html>\n')
