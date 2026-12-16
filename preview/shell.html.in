@@ -5,6 +5,19 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">
 <title>Fedidevs · Browser preview</title>
 <style>
+/*CSS*/
+#directory {min-height:100vh}
+#directory header {padding:20px;max-width:960px;margin:auto}
+#directory nav {display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+#directory label[for] {cursor:pointer}
+#directory nav label {background:#244fc1;color:white;padding:8px 14px;border-radius:8px}
+#directory > input {position:absolute;opacity:0;pointer-events:none}
+#directory > div {display:none;margin:auto;max-width:960px;padding:0 20px 20px}
+#directory > input:checked + div {display:block}
+#directory .starter_packs_content > div {grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
+#page:has(#directory) {padding:0}
+body:has(#directory) #demo {display:none}
+
 #page {padding-bottom:110px}
 #demo {position:fixed;bottom:0;left:0;right:0;z-index:1000;background:#18223c;color:white;padding:10px 16px;font:14px system-ui;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 #demo button {cursor:pointer;border:1px solid #8794b1;border-radius:6px;padding:4px 10px}
@@ -15,7 +28,7 @@
 <button id="back">Back</button><button data-url="/starter-packs/">Packs</button>
 <button data-url="/python/">Developers</button><button data-url="/conferences/">Conferences</button>
 <button id="reset">Reset</button><span id="notice">Starting Fedidevs…</span></div>
-<div id="page"></div>
+<div id="page"><!--DIRECTORY--></div>
 <script>
 (async () => {
 const payload = /*DATA*/;
@@ -65,7 +78,7 @@ function show(path, data, remember = true) {
 }
 document.addEventListener("click", event => {
     const el = event.target.closest("a,button,[hx-post]");
-    if (!el || !visit) return;
+    if (!el || !visit || el.closest("#directory")) return;
     if (el.id === "back") return show(stack.pop() || "/", undefined, false);
     if (el.id === "reset") return location.reload();
     if (el.dataset.url) return show(el.dataset.url);
@@ -137,9 +150,7 @@ async function startDjango() {
 
 try {
     assets = await decode(payload.assets);
-    const style = document.createElement("style");
-    style.textContent = assets["/static/css/dist/styles.css"];
-    document.head.append(style);
+
     const pages = await decode(payload.snapshots);
     visit = (path, body) => {
         if (path === "/" || path === "/starter-packs/?tab=community") path = "/starter-packs/";

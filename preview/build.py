@@ -13,6 +13,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from static_preview import directory
+
 HERE = Path(__file__).parent
 SITE = Path(sysconfig.get_path("purelib"))
 RUNTIME = Path(sys.argv[1])
@@ -114,7 +116,7 @@ def snapshots(app):
         with zipfile.ZipFile(io.BytesIO(app)) as archive:
             archive.extractall(work)
         result = subprocess.check_output([sys.executable, "-S", "runtime.py"], cwd=work)
-    return compressed(result)
+    return result
 
 
 def encode(data):
@@ -133,9 +135,11 @@ for file in [
 ]:
     assets["/" + str(file)] = "data:image/png;base64," + encode(file.read_bytes())
 app = bundle()
+rendered = snapshots(app)
+css = assets.pop("/static/css/dist/styles.css")
 payload = {
     "app": encode(app),
-    "snapshots": snapshots(app),
+    "snapshots": compressed(rendered),
     "assets": compressed(json.dumps(assets).encode()),
     "stdlib": encode((RUNTIME / "python_stdlib.zip").read_bytes()),
     "wasm": compressed((RUNTIME / "pyodide.asm.wasm").read_bytes()),
@@ -144,6 +148,9 @@ payload = {
 loader = (RUNTIME / "pyodide.mjs").read_text().split("export{")[0]
 module = (RUNTIME / "pyodide.asm.mjs").read_text().split("export default _createPyodideModule;")[0]
 shell = (HERE / "shell.html.in").read_text()
+shell = shell.replace("/*CSS*/", css)
+shell = shell.replace("<!--DIRECTORY-->", directory(json.loads(rendered)))
+OUTPUT.with_suffix(".lite.html").write_text(shell.partition("<script>")[0] + "</body></html>\n")
 OUTPUT.write_text(
     shell.replace("/*PYODIDE*/", loader + "\nconst loadPyodide = dt;\n" + module).replace(
         "/*DATA*/", json.dumps(payload)

@@ -56,6 +56,24 @@ const assert = require("node:assert/strict");
             await frame.locator('a[href="/python-sea/"]').first().click();
             assert.match(await frame.locator("#page").innerText(), /Python by the Sea/);
             console.log("Restricted viewer passed");
+
+            await host.setContent('<iframe sandbox="" width="800" height="1000"></iframe>');
+            await host.locator("iframe").evaluate((frame, src) => { frame.srcdoc = src; }, html);
+            const directory = host.frameLocator("iframe").locator("#directory");
+            await directory.getByText("Python & Django", {exact:true}).first().click();
+            assert.match(await directory.innerText(), /Mira Chen/);
+            await directory.getByText("Conferences", {exact:true}).click();
+            assert.match(await directory.innerText(), /Python by the Sea/);
+            await directory.getByText("Your packs", {exact:true}).click();
+            assert.match(await directory.innerText(), /Python & Django/);
+            console.log("Script-free viewer passed");
+
+            const lite = readFileSync(process.argv[2].replace(/\.html$/, ".lite.html"), "utf8");
+            assert.ok(!lite.includes("<script"));
+            await host.locator("iframe").evaluate((frame, src) => { frame.srcdoc = src; }, lite);
+            await directory.getByText("Python developers", {exact:true}).click();
+            assert.match(await directory.innerText(), /Mira Chen/);
+            console.log("Lite preview passed");
         } catch (error) {
             console.error((await notice.innerText()).slice(-800));
             throw error;

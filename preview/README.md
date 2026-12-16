@@ -20,7 +20,7 @@ This prototype covers directory browsing and starter packs. PostgreSQL arrays an
 
 ## Restricted viewers
 
-Some HTML viewers allow JavaScript but block WebAssembly. In that case the demo stays in read-only mode with Django-rendered snapshots of the seeded directory, individual packs, developer lists and conferences. Snapshots also provide a first paint during startup. The smoke test exercises both modes, including a sandboxed frame with WebAssembly disabled.
+Some HTML viewers allow JavaScript but block WebAssembly. In that case the demo stays in read-only mode with Django-rendered snapshots of the seeded directory, individual packs, developer lists and conferences. The first directory is plain HTML with CSS tabs, so it remains browsable even if scripts never run. The build also writes a smaller `demo.lite.html` containing only this read-only directory. The smoke test exercises both modes, including a sandboxed frame with WebAssembly disabled.
 
 To retrieve the full standalone file from PR #264 without rebuilding, run the following with GitHub CLI and open the resulting file in a browser that allows WebAssembly.
 
