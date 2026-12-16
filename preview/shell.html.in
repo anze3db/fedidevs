@@ -14,10 +14,10 @@
 <div id="demo"><strong>Fedidevs · Local demo</strong>
 <button id="back">Back</button><button data-url="/starter-packs/">Packs</button>
 <button data-url="/python/">Developers</button><button data-url="/conferences/">Conferences</button>
-<button id="reset">Reset</button><span id="notice">Starting Python and Django…</span></div>
+<button id="reset">Reset</button><span id="notice">Starting Fedidevs…</span></div>
 <div id="page"></div>
-<script type="module">
-/*PYODIDE*/
+<script>
+(async () => {
 const payload = /*DATA*/;
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function inflate(s) {
@@ -27,7 +27,7 @@ async function inflate(s) {
 const notice = document.querySelector("#notice");
 const page = document.querySelector("#page");
 const stack = [];
-let visit, assets, current = "/starter-packs/";
+let visit, assets, statusText, current = "/starter-packs/";
 function fail(error) {
     notice.textContent = String(error);
     console.error(error);
@@ -59,7 +59,7 @@ function show(path, data, remember = true) {
         });
         document.body.className = result.html.match(/<body class="([^"]+)"/)?.[1] || "";
         page.replaceChildren(template.content);
-        notice.textContent = "Signed in as Mira · Changes reset on reload";
+        notice.textContent = statusText;
         window.scrollTo(0,0);
     } catch (error) { fail(error); }
 }
@@ -113,23 +113,59 @@ document.addEventListener("submit", event => {
         show(action, JSON.stringify(body));
     } else show(action.split("?")[0] + "?" + params);
 });
-try {
+async function decode(data) {
+    return JSON.parse(new TextDecoder().decode(await inflate(data)));
+}
+
+async function startDjango() {
+    // When CSP blocks compilation, Pyodide can leave its startup promise pending.
+    await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));
     const wasm = await inflate(payload.wasm);
     globalThis.fetch = async url => {
         if (String(url).endsWith("pyodide.asm.wasm")) return new Response(wasm,{headers:{"Content-Type":"application/wasm"}});
         if (String(url).endsWith("python_stdlib.zip")) return new Response(bytes(payload.stdlib));
         throw Error("Offline request: " + url);
     };
-    const py = await loadPyodide({indexURL:"https://demo.invalid/",lockFileContents:payload.lock,createPyodideModule:_createPyodideModule});
+    if (document.readyState === "loading") {
+        await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once:true}));
+    }
+    const py = await window.startPython(payload.lock);
     py.unpackArchive(bytes(payload.app),"zip");
     py.runPython("from runtime import visit");
-    visit = py.globals.get("visit");
-    assets = JSON.parse(new TextDecoder().decode(await inflate(payload.assets)));
+    return py.globals.get("visit");
+}
+
+try {
+    assets = await decode(payload.assets);
     const style = document.createElement("style");
     style.textContent = assets["/static/css/dist/styles.css"];
     document.head.append(style);
+    const pages = await decode(payload.snapshots);
+    visit = (path, body) => {
+        if (path === "/" || path === "/starter-packs/?tab=community") path = "/starter-packs/";
+        if (!body && pages[path]) return JSON.stringify(pages[path]);
+        return JSON.stringify({error:"Read-only preview · Open the standalone HTML for editing and search."});
+    };
+    statusText = "Starting Django · Browse while it loads";
     show(current);
+    try {
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("Startup timed out")), 20000));
+        visit = await Promise.race([startDjango(), timeout]);
+        statusText = "Signed in as Mira · Changes reset on reload";
+        show(current, undefined, false);
+    } catch (error) {
+        console.warn(error);
+        statusText = "Read-only preview · Django unavailable here. Open the standalone HTML for editing.";
+        notice.textContent = statusText;
+    }
 } catch (error) { fail(error); }
+})();
+</script>
+<script type="module">
+/*PYODIDE*/
+window.startPython = lock => loadPyodide({
+    indexURL:"https://demo.invalid/",lockFileContents:lock,createPyodideModule:_createPyodideModule
+});
 </script>
 </body>
 </html>

@@ -17,6 +17,7 @@ settings.configure(
     SECRET_KEY=os.urandom(32),
     ROOT_URLCONF="fedidevs.urls",
     ALLOWED_HOSTS=["testserver"],
+    CACHES={key: {"BACKEND": "django.core.cache.backends.dummy.DummyCache"} for key in ("default", "memory")},
     STATIC_URL="/static/",
     TIME_ZONE="UTC",
     USE_I18N=False,
@@ -179,6 +180,7 @@ for i, title in enumerate(
 Conference.objects.create(
     name="Python by the Sea",
     slug="python-sea",
+    tags="#PythonSea",
     location="Lisbon",
     start_date=now.date() + dt.timedelta(days=7),
     end_date=now.date() + dt.timedelta(days=9),
@@ -205,3 +207,27 @@ def visit(path, body=None):
             "redirect": response.get("HX-Redirect"),
         }
     )
+
+
+if __name__ == "__main__":
+    paths = [
+        "/starter-packs/",
+        "/starter-packs/?tab=your",
+        "/starter-packs/?tab=containing",
+        "/?q=",
+        "/python/",
+        "/django/",
+        "/rust/",
+        "/linux/",
+        "/javascript/",
+        "/react/",
+        "/conferences/",
+        "/python-sea/",
+        "/faq/",
+        *(f"/s/{pack.slug}/" for pack in StarterPack.objects.all()),
+    ]
+    pages = {path: json.loads(visit(path)) for path in paths}
+    for path, page in pages.items():
+        if page["status"] != 200:
+            raise ValueError(path)
+    print(json.dumps(pages))  # noqa: T201

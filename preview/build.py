@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -107,6 +108,15 @@ def bundle():
     return archive.getvalue()
 
 
+def snapshots(app):
+    """Render the same seeded views for frames where WebAssembly is unavailable."""
+    with tempfile.TemporaryDirectory() as work:
+        with zipfile.ZipFile(io.BytesIO(app)) as archive:
+            archive.extractall(work)
+        result = subprocess.check_output([sys.executable, "-S", "runtime.py"], cwd=work)
+    return compressed(result)
+
+
 def encode(data):
     return base64.b64encode(data).decode()
 
@@ -122,8 +132,10 @@ for file in [
     *Path("static/frameworks").glob("*.png"),
 ]:
     assets["/" + str(file)] = "data:image/png;base64," + encode(file.read_bytes())
+app = bundle()
 payload = {
-    "app": encode(bundle()),
+    "app": encode(app),
+    "snapshots": snapshots(app),
     "assets": compressed(json.dumps(assets).encode()),
     "stdlib": encode((RUNTIME / "python_stdlib.zip").read_bytes()),
     "wasm": compressed((RUNTIME / "pyodide.asm.wasm").read_bytes()),

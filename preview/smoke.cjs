@@ -1,9 +1,11 @@
-const { chromium } = require("playwright");
+const { readFileSync } = require("node:fs");
+const { chromium, webkit } = require("playwright");
 const { pathToFileURL } = require("node:url");
 const assert = require("node:assert/strict");
 
 (async () => {
-    const browser = await chromium.launch({executablePath: process.env.CHROME});
+    const engine = process.env.WEBKIT ? webkit : chromium;
+    const browser = await engine.launch({executablePath: process.env.WEBKIT || process.env.CHROME});
     try {
         const page = await browser.newPage();
         page.setDefaultTimeout(4000);
@@ -37,6 +39,23 @@ const assert = require("node:assert/strict");
             await page.click('[data-url="/starter-packs/"]');
             await check("Offline test");
             console.log("Offline preview passed");
+
+            // Model a viewer that permits scripts but refuses WebAssembly.
+            const host = await browser.newPage({viewport: {width: 835, height: 1100}});
+            await host.context().setOffline(true);
+            await host.setContent('<iframe sandbox="allow-scripts" width="800" height="1000"></iframe>');
+            const html = readFileSync(process.argv[2], "utf8");
+            await host.locator("iframe").evaluate((frame, src) => {
+                frame.srcdoc = src.replace(" 'wasm-unsafe-eval'", "");
+            }, html);
+            const frame = host.frameLocator("iframe");
+            await frame.locator("#notice").filter({hasText:"Read-only preview"}).waitFor({timeout:10000});
+            await frame.locator('a[href="/s/demo-0/"]').first().click();
+            assert.match(await frame.locator("#page").innerText(), /Mira Chen/);
+            await frame.locator('[data-url="/conferences/"]').click();
+            await frame.locator('a[href="/python-sea/"]').first().click();
+            assert.match(await frame.locator("#page").innerText(), /Python by the Sea/);
+            console.log("Restricted viewer passed");
         } catch (error) {
             console.error((await notice.innerText()).slice(-800));
             throw error;

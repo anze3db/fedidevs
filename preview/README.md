@@ -17,3 +17,13 @@ The shell embeds Pyodide, the Python standard library, selected packages, Django
 Django's test client keeps the session and dispatches requests synchronously in memory. This bypasses normal network and CSRF handling. Never serve the preview runtime as a backend or include real data. The build does not read the site's settings, database, uploads or .env.
 
 This prototype covers directory browsing and starter packs. PostgreSQL arrays and full-text queries use JSON and substring matching. The shell handles links, forms and selected HTMX actions, and skips page scripts. Charts, some menus, federation, OAuth, email delivery, background jobs and generated share images are outside the demo.
+
+## Restricted viewers
+
+Some HTML viewers allow JavaScript but block WebAssembly. In that case the demo stays in read-only mode with Django-rendered snapshots of the seeded directory, individual packs, developer lists and conferences. Snapshots also provide a first paint during startup. The smoke test exercises both modes, including a sandboxed frame with WebAssembly disabled.
+
+To retrieve the full standalone file from PR #264 without rebuilding, run the following with GitHub CLI and open the resulting file in a browser that allows WebAssembly.
+
+```sh
+gh api repos/anze3db/fedidevs/pulls/264/artifacts/1 --jq .artifact.body > Fedidevs.html
+```
