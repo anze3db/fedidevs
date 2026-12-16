@@ -27,3 +27,9 @@ To retrieve the full standalone file from PR #264 without rebuilding, run the fo
 ```sh
 gh api repos/anze3db/fedidevs/pulls/264/artifacts/1 --jq .artifact.body > Fedidevs.html
 ```
+
+## GitHub Pages
+
+Same-repository PRs automatically publish at `https://anze3db.github.io/fedidevs/pr-<number>/`. The build uses the PR merge commit. The publishing job copies only the generated HTML into the dedicated `gh-pages` branch, then deploys the entire branch through Pages (source set to GitHub Actions). Closing a PR removes its directory from the next deployment. Past versions remain in Git history.
+
+These are public previews. All paths share an origin, so only trusted repository branches are eligible. Never include secrets or real user data. The build job has read-only repository access. The deployment job never executes the generated page.

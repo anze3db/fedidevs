@@ -1,0 +1,89 @@
+name: Browser preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --locked
+      - run: npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts pyodide@314.0.8
+      - run: .venv/bin/python preview/build.py "$RUNNER_TEMP/runtime/node_modules/pyodide" "$RUNNER_TEMP/index.html"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview
+          path: ${{ runner.temp }}/index.html
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: >-
+      !cancelled() && github.event.pull_request.head.repo.full_name == github.repository &&
+      (needs.build.result == 'success' || github.event.action == 'closed')
+    runs-on: ubuntu-latest
+    # Pages replaces the entire site. Serialize the read, update and deployment.
+    concurrency:
+      group: fedidevs-preview-site
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: read
+      pages: write
+      id-token: write
+    environment:
+      name: pr-previews
+      url: ${{ steps.deploy.outputs.page_url }}${{ steps.update.outputs.path }}
+    env:
+      PR: ${{ github.event.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event.action != 'closed'
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview
+      - id: update
+        name: Update this PR unless superseded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.state + ":" + .head.sha')
+          if [[ "$current" == closed:* ]]; then
+            git rm -r --ignore-unmatch -- "pr-$PR"
+          elif [[ "$ACTION" != closed && "$current" == "open:$HEAD_SHA" ]]; then
+            mkdir -p "pr-$PR"
+            cp "$RUNNER_TEMP/preview/index.html" "pr-$PR/index.html"
+            git add -- "pr-$PR/index.html"
+            echo "path=pr-$PR/" >> "$GITHUB_OUTPUT"
+          else
+            exit 0
+          fi
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update browser preview for #$PR"
+            git push origin HEAD:gh-pages
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.update.outputs.deploy
+        with:
+          path: .
+      - id: deploy
+        if: steps.update.outputs.deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
