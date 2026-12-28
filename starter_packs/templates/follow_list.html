@@ -64,6 +64,16 @@
                             {% trans "Pending" %}
                         {% endif %}
                     </span>
+                    {% if item.status == "failed" %}
+                        <form method="post" action="{% url 'retry_follow' item.pk %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="page" value="{{ items.number }}" />
+                            <button class="fq-retry" type="submit">
+                                {% heroicon_outline "arrow-path" %}
+                                {% trans "Retry" %}<span class="sr-only"> {{ item.account.username_at_instance|default:item.account.url }}</span>
+                            </button>
+                        </form>
+                    {% endif %}
                 </li>
             {% endfor %}
         </ul>

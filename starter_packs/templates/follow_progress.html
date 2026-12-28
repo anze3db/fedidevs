@@ -2,6 +2,16 @@
     <div class="fq-between">
         <strong>{% blocktrans with finished=progress.finished total=progress.total %}{{ finished }} of {{ total }} processed{% endblocktrans %}</strong>
         <span class="fq-meta">{{ progress.pending }} {% trans "pending" %} · {{ progress.done }} {% trans "done" %}{% if progress.failed %} · {{ progress.failed }} {% trans "failed" %}{% endif %}</span>
+        {% if progress.failed %}
+            <form method="post" action="{% url 'retry_all_follows' %}">
+                {% csrf_token %}
+                <input type="hidden" name="page" value="{{ items.number }}" />
+                <button class="fq-retry" type="submit">
+                    {% heroicon_outline "arrow-path" %}
+                    {% trans "Retry all failed" %} ({{ progress.failed }})
+                </button>
+            </form>
+        {% endif %}
     </div>
     <progress aria-label="{% trans 'Follows processed' %}"
               max="{{ progress.total }}"

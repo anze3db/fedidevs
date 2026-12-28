@@ -32,7 +32,7 @@ from accounts.misskey_api import detect_software
 from accounts.models import Account, Instance
 from mastodon_auth.models import AccountAccess, AccountFollowing
 from mastodon_auth.oauth import Mastodon
-from starter_packs.follows import enqueue, follow_progress, targets
+from starter_packs.follows import enqueue, follow_progress, retry_failed, targets
 from starter_packs.models import (
     COMMON_LANGUAGE_CODES,
     LANGUAGE_CHOICES,
@@ -1193,3 +1193,11 @@ def follow_history(request):
     context["items"] = Paginator(items, 50).get_page(request.GET.get("page"))
     template = "follow_list.html" if request.GET.get("refresh") else "follow_history.html"
     return render(request, template, context)
+
+
+@login_required
+@require_POST
+def retry_follows(request, item_id=None):
+    if retry_failed(request.user, item_id):
+        request.session["follow_started"] = True
+    return redirect(reverse("follow_history", query={"page": request.POST.get("page", "1")}))

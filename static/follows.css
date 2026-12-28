@@ -96,3 +96,22 @@ progress + .fq-notice { margin-top: 1rem; }
     .fq-row img { width: 2rem; height: 2rem; }
     .fq-tabs { padding-inline: 1rem; gap: 1rem; }
 }
+.fq-retry {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    padding: .45rem .75rem;
+    border-radius: .5rem;
+    background: var(--hint);
+    color: var(--blue);
+    font-size: .875rem;
+    font-weight: 600;
+}
+.fq-retry svg { width: 1rem; }
+.fq-retry:hover, .fq-retry:focus-visible { outline: 1px solid currentColor; }
+@media (max-width: 600px) {
+    .fq-row:has(.fq-retry) .fq-name { flex-basis: calc(100% - 3rem); }
+    .fq-row:has(.fq-retry) .fq-state { margin-inline-start: 2.5rem; }
+    .fq-row .fq-retry { margin-inline-start: .25rem; }
+    .fq-summary:has(.fq-retry) .fq-between { gap: .625rem; }
+}

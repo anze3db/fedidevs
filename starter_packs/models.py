@@ -222,6 +222,7 @@ class PackFollow(models.Model):
     status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
     reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    retried_at = models.DateTimeField(null=True)
     direct = models.BooleanField(default=False)
     retries = models.PositiveSmallIntegerField(default=0)
 

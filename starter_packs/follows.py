@@ -6,6 +6,7 @@ from time import time
 
 from django.db import transaction
 from django.db.models import Count, F, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from mastodon import MastodonRatelimitError, MastodonUnauthorizedError
 from potatoq import shared_task
@@ -56,17 +57,39 @@ def enqueue(access, pack=None, *, target=None, legacy_start=None):
         for a in accounts
         if a.pk not in seen
     ]
-    if new and not queue.packfollow_set.filter(status=Status.PENDING).exists():
-        queue.started_at = timezone.now()
-        queue.save(update_fields=["started_at"])
+    added = sum(item.status == Status.PENDING for item in new)
+    if added:
+        start_queue(queue, timezone.now())
     PackFollow.objects.bulk_create(new)
     if pack:
         pack.packfollow_set.add(*existing)
     elif not new:
         existing.update(direct=True)
-    if any(item.status == Status.PENDING for item in new) and queue.next_run <= timezone.now():
+    return added
+
+
+def start_queue(queue, now):
+    """Call under the queue lock before adding pending work."""
+    if not queue.packfollow_set.filter(status=Status.PENDING).exists():
+        queue.started_at = now
+        queue.save(update_fields=["started_at"])
+    if queue.next_run <= now:
         transaction.on_commit(lambda: process_follow.delay(queue.pk), robust=True)
-    return sum(item.status == Status.PENDING for item in new)
+
+
+@transaction.atomic
+def retry_failed(user, item_id=None):
+    queue = FollowQueue.objects.select_for_update().filter(user=user).first()
+    if not queue:
+        return 0
+    failed = queue.packfollow_set.filter(status=Status.FAILED)
+    if item_id is not None:
+        failed = failed.filter(pk=item_id)
+    if not failed.exists():
+        return 0
+    now = timezone.now()
+    start_queue(queue, now)
+    return failed.update(status=Status.PENDING, reason="", retries=0, retried_at=now)
 
 
 @shared_task
@@ -111,7 +134,7 @@ def process_follow(queue_id):
         if not queue:
             return
         pending = queue.packfollow_set.filter(status=Status.PENDING)
-        item = pending.select_related("account").order_by("pk").first()
+        item = pending.select_related("account").order_by(Coalesce("retried_at", "created_at"), "pk").first()
         if not item:
             return
         lease = timezone.now() + timedelta(minutes=2)
@@ -172,7 +195,7 @@ def follow_progress(user, current=False):
         return None
     items = PackFollow.objects.filter(queue__user=user)
     if current:
-        items = items.filter(created_at__gte=F("queue__started_at"))
+        items = items.filter(Q(created_at__gte=F("queue__started_at")) | Q(retried_at__gte=F("queue__started_at")))
     counts = items.aggregate(
         total=Count("pk"),
         pending=Count("pk", filter=Q(status="pending")),
