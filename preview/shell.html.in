@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">
+<meta name="robots" content="noindex,nofollow">
+<title>Fedidevs · Browser preview</title>
+<style>
+/*CSS*/
+#startup {margin:12vh auto;padding:24px;max-width:520px;text-align:center;font:17px/1.6 system-ui}
+#startup h1 {font-size:24px;font-weight:700}
+#startup p {margin:12px 0 20px}
+#demo[hidden] {display:none}
+#page {padding-bottom:110px}
+#demo {position:fixed;bottom:0;left:0;right:0;z-index:1000;background:#18223c;color:white;padding:10px 16px;font:14px system-ui;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#demo button {cursor:pointer;border:1px solid #8794b1;border-radius:6px;padding:4px 10px}
+#notice {max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<body>
+<div id="demo" hidden><strong>Fedidevs · Local demo</strong>
+<button id="back">Back</button><button data-url="/starter-packs/">Packs</button>
+<button data-url="/python/">Developers</button><button data-url="/conferences/">Conferences</button>
+<button id="reset">Reset</button><span id="notice">Starting Fedidevs…</span></div>
+<div id="page">
+    <main id="startup">
+        <h1>Fedidevs preview</h1>
+        <p role="status">JavaScript and WebAssembly are required to run this preview.</p>
+        <!--START-->
+    </main>
+</div>
+<script>
+(async () => {
+const message = document.querySelector("#startup p");
+message.textContent = "Starting Django…";
+document.querySelector("#startup button")?.remove();
+const payload = /*DATA*/;
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function inflate(s) {
+    const stream = new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return new Response(stream).arrayBuffer();
+}
+const notice = document.querySelector("#notice");
+const page = document.querySelector("#page");
+const stack = [];
+let visit, assets, current = "/starter-packs/";
+function fail(error) {
+    notice.textContent = String(error);
+    message.textContent = "The preview could not start. Please reload and try again.";
+    console.error(error);
+}
+function show(path, data, remember = true) {
+    try {
+        const url = new URL(path, "https://demo.invalid" + current);
+        if (url.origin !== "https://demo.invalid") {
+            notice.textContent = "External links are disabled in this demo.";
+            return;
+        }
+        const result = JSON.parse(visit(url.pathname + url.search, data));
+        if (result.error || result.status >= 400) {
+            notice.textContent = result.error || "Unavailable in this demo (" + result.status + ")";
+            return;
+        }
+        if (remember && current !== result.path) stack.push(current);
+        current = result.path;
+        const template = document.createElement("template");
+        template.innerHTML = result.html;
+        template.content.querySelectorAll("script,link,meta,title,iframe").forEach(el => el.remove());
+        template.content.querySelectorAll("img").forEach(img => {
+            const src = img.getAttribute("src");
+            if (src?.startsWith("/avatar/")) {
+                const i = Number(src.split("/").pop());
+                img.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="hsl(${i*137} 52% 39%)"/><text x="50" y="67" text-anchor="middle" fill="white" font-size="50" font-family="system-ui">${"MLAJNSIELMAU"[i]}</text></svg>`);
+            } else if (assets[src]) img.src = assets[src];
+            else img.removeAttribute("src");
+        });
+        document.body.className = result.html.match(/<body class="([^"]+)"/)?.[1] || "";
+        page.replaceChildren(template.content);
+        document.querySelector("#demo").hidden = false;
+        notice.textContent = "Django live · Signed in as Mira · Changes reset on reload";
+        window.scrollTo(0,0);
+    } catch (error) { fail(error); }
+}
+document.addEventListener("click", event => {
+    const el = event.target.closest("a,button,[hx-post]");
+    if (!el || !visit) return;
+    // The preview has no HTTP endpoint. Send form values directly to local Django.
+    if (el.type === "submit" && el.form) {
+        event.preventDefault();
+        if (el.form.reportValidity()) renderForm(el.form, el);
+        return;
+    }
+    if (el.id === "back") return show(stack.pop() || "/", undefined, false);
+    if (el.id === "reset") return location.reload();
+    if (el.dataset.url) return show(el.dataset.url);
+    if (el.id === "language-show-more") {
+        page.querySelectorAll(".language-extra").forEach(option => option.classList.remove("hidden"));
+        el.hidden = true;
+    }
+    if (el.dataset.dropdownToggle) document.getElementById(el.dataset.dropdownToggle)?.classList.toggle("hidden");
+    if (el.hasAttribute("hx-post")) {
+        event.preventDefault();
+        const y = scrollY;
+        try {
+            const result = JSON.parse(visit(el.getAttribute("hx-post"), "{}"));
+            if (result.error || result.status >= 400) {
+                notice.textContent = result.error || "Unavailable in this demo";
+                return;
+            }
+            show(result.redirect || current);
+            if (!result.redirect) window.scrollTo(0, y);
+        } catch (error) { fail(error); }
+        return;
+    }
+    if (el.matches("a")) {
+        event.preventDefault();
+        show(el.getAttribute("href"));
+    }
+});
+document.addEventListener("input", event => {
+    if (event.target.id === "language-filter") {
+        for (const option of page.querySelectorAll(".language-option")) {
+            option.classList.toggle("hidden", !option.dataset.langName.includes(event.target.value.toLowerCase()));
+        }
+    }
+});
+document.addEventListener("change", event => {
+    if (event.target.matches("select[hx-get]")) renderForm(event.target.form);
+});
+document.addEventListener("submit", event => {
+    event.preventDefault();
+    renderForm(event.target, event.submitter);
+});
+function renderForm(form, submitter) {
+    const params = new URLSearchParams(new FormData(form, submitter));
+    const action = form.getAttribute("action") || current;
+    if (form.method === "post") {
+        const body = Object.fromEntries([...params.keys()].map(k => [k, params.getAll(k)]));
+        show(action, JSON.stringify(body));
+    } else show(action.split("?")[0] + "?" + params);
+}
+async function decode(data) {
+    return JSON.parse(new TextDecoder().decode(await inflate(data)));
+}
+
+async function startDjango() {
+    const wasm = await inflate(payload.wasm);
+    globalThis.fetch = async url => {
+        if (String(url).endsWith("pyodide.asm.wasm")) return new Response(wasm,{headers:{"Content-Type":"application/wasm"}});
+        if (String(url).endsWith("python_stdlib.zip")) return new Response(bytes(payload.stdlib));
+        throw Error("Offline request: " + url);
+    };
+    if (document.readyState === "loading") {
+        await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once:true}));
+    }
+    const py = await window.startPython(payload.lock);
+    py.unpackArchive(bytes(payload.app),"zip");
+    py.runPython("from runtime import visit");
+    return py.globals.get("visit");
+}
+
+// Check before loading Pyodide, which can hang when a viewer blocks compilation.
+try {
+    await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));
+} catch {
+    message.textContent = "JavaScript and WebAssembly are required to run this preview. WebAssembly is unavailable in this viewer.";
+    return;
+}
+
+try {
+    assets = await decode(payload.assets);
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(Error("Startup timed out")), 20000));
+    visit = await Promise.race([startDjango(), timeout]);
+    show(current);
+} catch (error) { fail(error); }
+})();
+</script>
+<script type="module">
+/*PYODIDE*/
+window.startPython = lock => loadPyodide({
+    indexURL:"https://demo.invalid/",lockFileContents:lock,createPyodideModule:_createPyodideModule
+});
+</script>
+</body>
+</html>
