@@ -1,0 +1,8 @@
+{% extends "v2/layout.html" %}
+{% block content %}
+    <main class="max-w-4xl mx-auto">
+        <h1 class="text-3xl font-bold mb-2">{% trans "Follow activity" %}</h1>
+        <p class="mb-6 text-gray-600 dark:text-gray-300">{% trans "Each account is followed once, even when it appears in several starter packs." %}</p>
+        {% include "follow_list.html" %}
+    </main>
+{% endblock content %}

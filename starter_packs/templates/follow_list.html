@@ -1,0 +1,40 @@
+<div {% if progress.pending %}hx-get="{% url 'follow_history' %}?refresh=1&amp;page={{ items.number }}" hx-trigger="load delay:5s" hx-swap="outerHTML"{% endif %}>
+    {% include "follow_progress.html" %}
+    <ul class="divide-y divide-gray-200 dark:divide-gray-700">
+        {% for item in items %}
+            <li class="py-4 flex flex-wrap justify-between gap-2">
+                <div class="min-w-0 break-words">
+                    <a class="font-semibold" href="{{ item.account.url }}">{{ item.account.username_at_instance }}</a>
+                    <div class="text-sm mt-1 text-gray-600 dark:text-gray-300">
+                        {% for pack in item.packs.all %}
+                            {% if pack.deleted_at %}{{ pack.title }}{% else %}<a class="underline" href="{% url 'share_starter_pack' pack.slug %}">{{ pack.title }}</a>{% endif %}{% if not forloop.last %} · {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="text-sm">
+                    {% if item.status == "done" %}
+                        <strong class="text-green-700 dark:text-green-400">✓ {% trans "Done" %}</strong>
+                    {% elif item.status == "failed" %}
+                        <strong class="text-red-700 dark:text-red-400">{% trans "Failed" %}</strong>
+                        <p>{{ item.reason }}</p>
+                    {% else %}
+                        {% trans "Pending" %}
+                    {% endif %}
+                </div>
+            </li>
+        {% empty %}
+            <li>{% trans "No follows yet. Choose Follow all on a starter pack to get started." %}</li>
+        {% endfor %}
+    </ul>
+    {% if items.has_other_pages %}
+        <nav class="flex justify-between py-4">
+            {% if items.has_previous %}
+                <a href="?page={{ items.previous_page_number }}">{% trans "Previous" %}</a>
+            {% endif %}
+            <span>{{ items.number }} / {{ items.paginator.num_pages }}</span>
+            {% if items.has_next %}
+                <a href="?page={{ items.next_page_number }}">{% trans "Next" %}</a>
+            {% endif %}
+        </nav>
+    {% endif %}
+</div>

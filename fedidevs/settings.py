@@ -285,6 +285,7 @@ FEDIDEVS_BOT_API_BASE_URL = env.str("FEDIDEVS_BOT_API_BASE_URL", default="https:
 # Potatoq (task queue) settings:
 POTATOQ_BROKER_URL = "redis://localhost:6379/1"
 POTATOQ_BEAT_SCHEDULE = {
+    "resume-follow-queues": {"task": "starter_packs.follows.resume_queues", "schedule": crontab(minute="*")},
     "daily-job": {"task": "accounts.tasks.daily_job", "schedule": crontab(minute=0, hour=1)},
     "hourly-job": {"task": "accounts.tasks.hourly_job", "schedule": crontab(minute=0)},
 }

@@ -1,6 +1,5 @@
 import logging
 import re
-import time
 from collections import defaultdict
 
 from django import forms
@@ -24,17 +23,16 @@ from django.utils.translation import ngettext
 from django.views.decorators.http import require_POST
 from mastodon import (
     MastodonError,
-    MastodonRatelimitError,
     MastodonUnauthorizedError,
 )
 from potatoq import shared_task
-from potatoq.exceptions import MaxRetriesExceededError
 
 from accounts.management.commands.crawlone import crawlone
 from accounts.misskey_api import detect_software
 from accounts.models import Account, Instance
 from mastodon_auth.models import AccountAccess, AccountFollowing
 from mastodon_auth.oauth import Mastodon
+from starter_packs.follows import enqueue, targets
 from starter_packs.models import (
     COMMON_LANGUAGE_CODES,
     LANGUAGE_CHOICES,
@@ -43,6 +41,7 @@ from starter_packs.models import (
     MAX_PINNED_ACCOUNTS,
     PACK_LANGUAGES,
     DetectedAccountMove,
+    PackFollow,
     StarterPack,
     StarterPackAccount,
     StarterPackInvitation,
@@ -51,10 +50,7 @@ from starter_packs.moves import has_moved_to, transfer_starter_packs
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.splash_images import get_splash_image_signature, render_splash_image
 from starter_packs.utils import (
-    FollowError,
     MoveCheckError,
-    resolve_and_follow_account,
-    resolve_and_follow_misskey,
 )
 from stats.models import FollowAllClick
 
@@ -960,6 +956,7 @@ def share_starter_pack(request, starter_pack_slug):
         request,
         "starter_pack_accounts.html" if "HX-Request" in request.headers else "share_starter_pack.html",
         {
+            "progress": follow_progress(request.user, starter_pack.slug),
             "page_title": re.sub(r":\w+:", "", starter_pack.title).strip() + _(" - Mastodon Starter Pack"),
             "page": "starter_packs",
             "page_url": reverse("share_starter_pack", kwargs={"starter_pack_slug": starter_pack_slug}),
@@ -1053,19 +1050,26 @@ def delete_starter_pack(request, starter_pack_slug):
 
 
 @login_required
+@require_POST
 def follow_starter_pack(request, starter_pack_slug):
     starter_pack = get_object_or_404(StarterPack, slug=starter_pack_slug, deleted_at__isnull=True)
     account_access = request.user.accountaccess
     instance = account_access.instance
-    if not instance.is_misskey:
-        # Check the token before claiming success: if the user revoked our
-        # access on their instance, follow_bg would silently fail every follow.
+    known = PackFollow.objects.filter(queue__user=request.user)
+    if (
+        not instance.is_misskey
+        and not known.filter(status="pending").exists()
+        and targets(account_access, starter_pack).exclude(pk__in=known.values("account_id")).exists()
+    ):
+        # Check credentials once when starting a queue, never during a rate-limit pause.
         mastodon = Mastodon(
             api_base_url=instance.url,
             client_id=instance.client_id,
             client_secret=instance.client_secret,
             access_token=account_access.access_token,
             user_agent="fedidevs",
+            request_timeout=5,
+            version_check_mode="none",
             ratelimit_method="throw",
         )
         try:
@@ -1086,18 +1090,14 @@ def follow_starter_pack(request, starter_pack_slug):
             messages.error(request, _("Couldn't reach your instance. Please try again later."))
             return redirect("share_starter_pack", starter_pack_slug=starter_pack.slug)
 
-    accounts = Account.objects.filter(
-        starterpackaccount__starter_pack=starter_pack,
-        instance_model__deleted_at__isnull=True,
-    ).select_related("accountlookup", "instance_model")
-    account_following = []
-    for account in accounts:
-        account_following.append(AccountFollowing(account=account_access.account, url=account.url))
-
-    AccountFollowing.objects.bulk_create(account_following, ignore_conflicts=True)
-    transaction.on_commit(lambda: follow_bg.delay(request.user.id, starter_pack_slug))
+    added = enqueue(account_access, starter_pack)
     FollowAllClick.objects.create(user=request.user, starter_pack=starter_pack)
-    messages.success(request, _("Following all accounts in the starter pack. 🎉"))
+    if added:
+        messages.success(
+            request, ngettext("Queued %(count)d new follow.", "Queued %(count)d new follows.", added) % {"count": added}
+        )
+    else:
+        messages.info(request, _("No new accounts to follow."))
 
     return redirect("share_starter_pack", starter_pack_slug=starter_pack.slug)
 
@@ -1159,65 +1159,50 @@ def update_starter_pack_splash_images(starter_pack_slug: str):
     render_splash_image(starter_pack=starter_pack, host_attribution="fedidevs.com")
 
 
-# Mastodon limits follows (400 a day per account), so a big pack can run out of
-# follows part way. Rather than sleep until the limit resets (past the task's time
-# limit), follow_bg reschedules itself from the account it stopped at.
-FOLLOW_BG_MIN_RETRY_DELAY = 60
-FOLLOW_BG_MAX_RETRY_DELAY = 24 * 60 * 60
+@shared_task
+def follow_bg(user_id: int, starter_pack_slug: str, start_from_id: int = 0):
+    """Accept retries scheduled by the previous release."""
+    access = AccountAccess.objects.filter(user_id=user_id).first()
+    pack = StarterPack.objects.filter(slug=starter_pack_slug, deleted_at=None).first()
+    if access and pack:
+        enqueue(access, pack, legacy_start=start_from_id)
 
 
-def ratelimit_retry_delay(mastodon) -> float:
-    """Seconds until the client's rate limit resets, kept within sane bounds."""
-    delay = mastodon.ratelimit_reset - time.time()
-    return min(max(delay, FOLLOW_BG_MIN_RETRY_DELAY), FOLLOW_BG_MAX_RETRY_DELAY)
+def follow_progress(user, slug=None):
+    if not user.is_authenticated:
+        return None
+    items = PackFollow.objects.filter(queue__user=user)
+    if slug:
+        items = items.filter(packs__slug=slug)
+    counts = items.aggregate(
+        total=Count("pk"),
+        pending=Count("pk", filter=Q(status="pending")),
+        failed=Count("pk", filter=Q(status="failed")),
+    )
+    counts["finished"] = counts["total"] - counts["pending"]
+    counts["done"] = counts["finished"] - counts["failed"]
+    if counts["pending"]:
+        counts["paused_until"] = user.followqueue.paused_until
+    return counts
 
 
-@shared_task(bind=True)
-def follow_bg(self, user_id: int, starter_pack_slug: str, start_from_id: int = 0):
-    user = User.objects.get(pk=user_id)
-    account_access = user.accountaccess
-    instance = account_access.instance
-
-    mastodon = None
-    if not instance.is_misskey:
-        mastodon = Mastodon(
-            api_base_url=instance.url,
-            client_id=instance.client_id,
-            client_secret=instance.client_secret,
-            access_token=account_access.access_token,
-            user_agent="fedidevs",
-            ratelimit_method="throw",
-        )
-
-    starter_pack_accounts = Account.objects.filter(
-        starterpackaccount__starter_pack__slug=starter_pack_slug,
-        instance_model__deleted_at__isnull=True,
-        discoverable=True,
-        pk__gte=start_from_id,
-    ).order_by("pk")
-
-    for account in starter_pack_accounts:
-        if account == account_access.account:
-            # Skip self
-            continue
-
-        try:
-            if instance.is_misskey:
-                resolve_and_follow_misskey(instance.url, account_access.access_token, account)
-            else:
-                resolve_and_follow_account(mastodon, account, instance)
-        except FollowError as e:
-            if isinstance(e.__cause__, MastodonUnauthorizedError):
-                # The token was revoked; every remaining follow would fail too.
-                logger.info("%s token unauthorized, stopping follow_bg", user.username)
-                break
-            if isinstance(e.__cause__, MastodonRatelimitError):
-                delay = ratelimit_retry_delay(mastodon)
-                logger.info("%s rate limited, resuming follow_bg in %ds", user.username, delay)
-                try:
-                    self.retry(kwargs={"start_from_id": account.pk}, countdown=delay)
-                except MaxRetriesExceededError:
-                    logger.info("%s still rate limited, giving up on follow_bg", user.username)
-                    break
-            logger.info("%s failed to follow in bg %s", user.username, account.username_at_instance, exc_info=True)
-            continue
+@login_required
+def follow_history(request):
+    slug = request.GET.get("pack")
+    context = {
+        "progress": follow_progress(request.user, slug),
+        "pack_slug": slug,
+        "page_title": _("Follow activity"),
+        "page_header": _("Follow activity"),
+    }
+    if slug:
+        return render(request, "follow_progress.html", context)
+    items = (
+        PackFollow.objects.filter(queue__user=request.user)
+        .select_related("account")
+        .prefetch_related("packs")
+        .order_by("-pk")
+    )
+    context["items"] = Paginator(items, 50).get_page(request.GET.get("page"))
+    template = "follow_list.html" if request.GET.get("refresh") else "follow_history.html"
+    return render(request, template, context)
