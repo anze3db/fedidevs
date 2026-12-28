@@ -1320,6 +1320,14 @@ class TestFollowStarterPack(TestCase):
     def setUp(self):
         self.client.force_login(self.user)
 
+    @patch("mastodon_auth.views.Mastodon")
+    def test_single_follow_rate_limit_returns_without_waiting(self, mastodon_cls):
+        mastodon_cls.return_value.account_lookup.side_effect = MastodonRatelimitError("Hit rate limit.")
+        response = self.client.post(reverse("follow", args=[self.account.pk]))
+        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
+        self.assertContains(response, "Rate limited")
+        mastodon_cls.return_value.account_follow.assert_not_called()
+
     @patch("starter_packs.views.follow_bg.delay")
     @patch("starter_packs.views.Mastodon")
     def test_success(self, mastodon_cls, follow_bg_delay):
@@ -1327,6 +1335,7 @@ class TestFollowStarterPack(TestCase):
             response = self.client.post(self.url, follow=True)
         self.assertRedirects(response, self.pack_url)
         self.assertContains(response, "Following all accounts in the starter pack.")
+        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
         mastodon_cls.return_value.account_verify_credentials.assert_called_once_with()
         follow_bg_delay.assert_called_once_with(self.user.id, self.starter_pack.slug)
         self.assertEqual(FollowAllClick.objects.filter(user=self.user, starter_pack=self.starter_pack).count(), 1)

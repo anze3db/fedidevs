@@ -1066,6 +1066,7 @@ def follow_starter_pack(request, starter_pack_slug):
             client_secret=instance.client_secret,
             access_token=account_access.access_token,
             user_agent="fedidevs",
+            ratelimit_method="throw",
         )
         try:
             mastodon.account_verify_credentials()

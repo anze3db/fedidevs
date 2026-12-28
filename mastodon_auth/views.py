@@ -599,6 +599,7 @@ def follow(request, account_id: int):
                 access_token=account_access.access_token,
                 user_agent="fedidevs",
                 request_timeout=5,
+                ratelimit_method="throw",
                 version_check_mode="none",
             )
             resolve_and_follow_account(mastodon, account, instance)
