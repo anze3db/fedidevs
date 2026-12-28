@@ -1409,6 +1409,70 @@ class TestFollowBg(TestCase):
         self.queue.save(update_fields=["next_run"])
         process_follow(self.queue.pk)
 
+    @patch("starter_packs.follows.process_follow.delay")
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_retry_one_starts_new_batch_once(self, send, delay):
+        self.client.force_login(self.user)
+        self.items.update(status="done")
+        failed = self.items.first()
+        self.items.filter(pk=failed.pk).update(status="failed", direct=True, reason="Timeout", retries=4)
+        url = reverse("retry_follow", args=[failed.pk])
+        page = self.client.get(reverse("follow_history"))
+        self.assertContains(page, url, count=1)
+        self.assertContains(page, "Retry all failed")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(url)
+            self.client.post(url)
+        delay.assert_called_once_with(self.queue.pk)
+        original = failed.created_at
+        failed.refresh_from_db()
+        self.assertEqual((failed.status, failed.reason, failed.retries), ("pending", "", 0))
+        self.assertEqual(failed.created_at, original)
+        self.assertTrue(failed.direct)
+        self.assertEqual(failed.packs.get(), self.starter_pack)
+        self.assertContains(self.client.get(reverse("follow_history"), {"toast": 1}), "0 of 1 processed")
+        process_follow(self.queue.pk)
+        send.assert_called_once_with(self.access, failed.account)
+        self.assertEqual(self.items.filter(status="done").count(), 3)
+        self.assertNotContains(self.client.get(reverse("follow_history")), "Retry all failed")
+
+    @patch("starter_packs.follows.process_follow.delay")
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_retry_all_preserves_pause_and_pending_order(self, send, delay):
+        self.client.force_login(self.user)
+        pending = self.items.last()
+        self.items.exclude(pk=pending.pk).update(status="failed", reason="Timeout")
+        until = timezone.now() + dt.timedelta(hours=1)
+        self.queue.next_run = self.queue.paused_until = until
+        self.queue.save()
+        url = reverse("retry_all_follows")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(url)
+            self.client.post(url)
+            process_follow(self.queue.pk)
+        self.queue.refresh_from_db()
+        self.assertEqual((self.queue.next_run, self.queue.paused_until), (until, until))
+        self.assertEqual(self.items.filter(status="pending").count(), 3)
+        self.assertEqual(self.items.filter(retried_at__isnull=False).count(), 2)
+        delay.assert_not_called()
+        send.assert_not_called()
+        self.run_next()
+        send.assert_called_once_with(self.access, pending.account)
+
+    def test_retry_is_scoped_to_user_and_failed_status(self):
+        self.items.update(status="failed")
+        other = baker.make("mastodon_auth.AccountAccess")
+        enqueue(other, self.starter_pack)
+        self.client.force_login(other.user)
+        rows = other.user.followqueue.packfollow_set
+        rows.filter(pk=rows.first().pk).update(status="done")
+        self.client.post(reverse("retry_follow", args=[self.items.first().pk]))
+        self.client.post(reverse("retry_all_follows"))
+        self.assertEqual(self.items.filter(status="failed").count(), 3)
+        self.assertEqual(rows.filter(status="done").count(), 1)
+        self.assertFalse(rows.filter(retried_at__isnull=False).exists())
+
     @patch("starter_packs.follows.send_follow", return_value=None)
     def test_legacy_retry_skips_completed_prefix(self, send):
         access = baker.make("mastodon_auth.AccountAccess")

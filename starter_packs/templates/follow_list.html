@@ -55,6 +55,15 @@
                         </div>
                         {% if item.reason %}<p class="fq-error">{{ item.reason }}</p>{% endif %}
                     </div>
+                    {% if item.status == "failed" %}
+                        <form method="post" action="{% url 'retry_follow' item.pk %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="page" value="{{ items.number }}" />
+                            <button class="fq-retry" type="submit">
+                                {% trans "Retry" %}<span class="sr-only"> {{ item.account.username_at_instance|default:item.account.url }}</span>
+                            </button>
+                        </form>
+                    {% endif %}
                     <span class="fq-state fq-{{ item.status }}">
                         {% if item.status == "done" %}
                             {% trans "Done" %}
