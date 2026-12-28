@@ -12,7 +12,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import transaction
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_POST
@@ -38,9 +38,9 @@ from accounts.models import Account
 from mastodon_auth.forms import MastodonLoginForm
 from mastodon_auth.models import AccountAccess, AccountFollowing, Instance
 from mastodon_auth.oauth import AppRegistrationError, Mastodon, authorize_url, is_pleroma, register_app
+from starter_packs.follows import enqueue
+from starter_packs.models import PackFollow
 from starter_packs.moves import detect_account_moves
-from starter_packs.utils import FollowError, resolve_and_follow_account, resolve_and_follow_misskey
-from stats.models import FollowClick
 
 logger = logging.getLogger(__name__)
 # Coarse OAuth scopes understood by BOTH Mastodon and the Misskey family
@@ -576,44 +576,18 @@ def sync_following(user_id: int):
 
 
 @login_required
+@require_POST
 def follow(request, account_id: int):
-    def err_response(msg):
-        return render(
-            request,
-            "v2/follow_response.html",
-            {"err_msg": msg},
-        )
-
-    account_access = request.user.accountaccess
-    instance = account_access.instance
-    account = Account.objects.get(pk=account_id)
-
-    try:
-        if instance.is_misskey:
-            resolve_and_follow_misskey(instance.url, account_access.access_token, account)
-        else:
-            mastodon = Mastodon(
-                api_base_url=instance.url,
-                client_id=instance.client_id,
-                client_secret=instance.client_secret,
-                access_token=account_access.access_token,
-                user_agent="fedidevs",
-                request_timeout=5,
-                ratelimit_method="throw",
-                version_check_mode="none",
-            )
-            resolve_and_follow_account(mastodon, account, instance)
-    except FollowError as e:
-        logger.info("%s failed to follow %s", request.user.username, account.username_at_instance, exc_info=True)
-        return err_response(_(str(e)))
-
-    AccountFollowing.objects.get_or_create(account=request.user.accountaccess.account, url=account.url)
-    FollowClick.objects.create(user=request.user, url=account.url)
-
-    return render(
-        request,
-        "v2/follow_response.html",
+    access = request.user.accountaccess
+    account = get_object_or_404(
+        Account.objects.exclude(pk=access.account_id), pk=account_id, instance_model__deleted_at=None
     )
+    added = enqueue(access, target=account)
+    item = PackFollow.objects.get(queue__user=request.user, account=account)
+    response = render(request, "v2/follow_response.html", {"item": item})
+    if added or item.status == PackFollow.Status.PENDING:
+        response["HX-Trigger"] = "followQueued"
+    return response
 
 
 def _is_valid_redirect_query(query: str) -> bool:

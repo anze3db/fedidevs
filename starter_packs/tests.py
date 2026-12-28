@@ -26,7 +26,7 @@ from starter_packs.moves import detect_account_moves
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.utils import FollowError, mastodon_moved_to_id, resolve_and_follow_account
 from starter_packs.views import follow_bg
-from stats.models import FollowAllClick
+from stats.models import FollowAllClick, FollowClick
 
 
 class TestStarterPacks(TestCase):
@@ -1321,13 +1321,34 @@ class TestFollowStarterPack(TestCase):
     def setUp(self):
         self.client.force_login(self.user)
 
-    @patch("mastodon_auth.views.Mastodon")
-    def test_single_follow_rate_limit_returns_without_waiting(self, mastodon_cls):
-        mastodon_cls.return_value.account_lookup.side_effect = MastodonRatelimitError("Hit rate limit.")
-        response = self.client.post(reverse("follow", args=[self.account.pk]))
-        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
-        self.assertContains(response, "Rate limited")
-        mastodon_cls.return_value.account_follow.assert_not_called()
+    @patch("starter_packs.follows.process_follow.delay")
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_single_and_pack_share_a_queue(self, send, delay):
+        url = reverse("follow", args=[self.account.pk])
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(url)
+            self.client.post(url)
+            self.client.post(self.url)
+        self.assertEqual(response["HX-Trigger"], "followQueued")
+        self.assertContains(response, "Queued")
+        delay.assert_called_once()
+        send.assert_not_called()
+        queue = self.user.followqueue
+        self.assertEqual(queue.packfollow_set.get().packs.get(), self.starter_pack)
+        process_follow(queue.pk)
+        send.assert_called_once()
+        self.assertEqual(FollowClick.objects.get().url, self.account.url)
+        self.assertContains(self.client.get(reverse("follow_history"), {"toast": 1}), "fq-finished")
+        self.assertContains(self.client.post(url), "Following")
+
+    def test_private_request_history(self):
+        FollowClick.objects.create(user=self.user, url="https://example.org/@dev")
+        FollowAllClick.objects.create(user=self.user, starter_pack=self.starter_pack)
+        FollowClick.objects.create(user=baker.make(get_user_model()), url="https://private.example/@other")
+        page = self.client.get(reverse("follow_history"), {"history": 1})
+        self.assertContains(page, "https://example.org/@dev")
+        self.assertContains(page, "Follow all requested")
+        self.assertNotContains(page, "private.example")
 
     @patch("starter_packs.follows.process_follow.delay")
     @patch("starter_packs.views.Mastodon")
@@ -1335,7 +1356,7 @@ class TestFollowStarterPack(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(self.url, follow=True)
         self.assertRedirects(response, self.pack_url)
-        self.assertContains(response, "Queued 1 new follow.")
+        self.assertContains(response, "Following in the background")
         self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
         mastodon_cls.return_value.account_verify_credentials.assert_called_once_with()
         follow_bg_delay.assert_called_once_with(self.user.followqueue.pk)
@@ -1349,7 +1370,7 @@ class TestFollowStarterPack(TestCase):
             response = self.client.post(self.url, follow=True)
         self.assertRedirects(response, self.pack_url)
         self.assertContains(response, "Please log in again")
-        self.assertNotContains(response, "Queued 1 new follow.")
+        self.assertNotContains(response, "Following in the background")
         self.assertFalse(response.wsgi_request.user.is_authenticated)
         follow_bg_delay.assert_not_called()
         self.assertFalse(FollowAllClick.objects.filter(user=self.user).exists())
@@ -1407,7 +1428,7 @@ class TestFollowBg(TestCase):
             self.client.post(reverse("follow_starter_pack", args=[self.starter_pack.slug]))
         delay.assert_not_called()
         client.assert_not_called()
-        progress = self.client.get(reverse("follow_history"), {"pack": self.starter_pack.slug})
+        progress = self.client.get(reverse("follow_history"), {})
         self.assertContains(progress, "0 of 3 processed")
         self.assertContains(progress, "retry after")
 

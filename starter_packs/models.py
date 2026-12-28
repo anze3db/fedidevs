@@ -205,6 +205,7 @@ class DetectedAccountMove(models.Model):
 
 class FollowQueue(models.Model):
     user = models.OneToOneField("auth.User", on_delete=models.CASCADE)
+    started_at = models.DateTimeField(default=timezone.now)
     next_run = models.DateTimeField(default=timezone.now)
     paused_until = models.DateTimeField(null=True)
 
@@ -221,6 +222,7 @@ class PackFollow(models.Model):
     status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
     reason = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    direct = models.BooleanField(default=False)
     retries = models.PositiveSmallIntegerField(default=0)
 
     class Meta:

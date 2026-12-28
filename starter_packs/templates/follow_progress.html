@@ -1,38 +1,19 @@
-{% if progress.total %}
-    <section class="mb-6 p-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800"
-             aria-live="polite"
-             {% if pack_slug and progress.pending %}hx-get="{% url 'follow_history' %}?pack={{ pack_slug|urlencode }}" hx-trigger="load delay:5s" hx-swap="outerHTML"{% endif %}>
-        <div class="flex flex-wrap justify-between gap-2">
-            <strong>
-                {% if pack_slug %}
-                    {% trans "This starter pack" %}
-                {% else %}
-                    {% trans "All starter packs" %}
-                {% endif %}
-            </strong>
-            <span>{% blocktrans with finished=progress.finished total=progress.total %}{{ finished }} of {{ total }} processed{% endblocktrans %}</span>
+<div class="fq-summary">
+    <div class="fq-between">
+        <strong>{% blocktrans with finished=progress.finished total=progress.total %}{{ finished }} of {{ total }} processed{% endblocktrans %}</strong>
+        <span class="fq-meta">{{ progress.pending }} {% trans "pending" %} · {{ progress.done }} {% trans "done" %}{% if progress.failed %} · {{ progress.failed }} {% trans "failed" %}{% endif %}</span>
+    </div>
+    <progress aria-label="{% trans 'Follows processed' %}"
+              max="{{ progress.total }}"
+              value="{{ progress.finished }}"></progress>
+    {% if progress.pending %}
+        <div class="fq-notice">
+            {% heroicon_outline "information-circle" %}
+            {% if progress.paused_until %}
+                {% blocktrans with until=progress.paused_until|date:"M j, H:i T" %}Your server limited follows. We’ll retry after {{ until }}.{% endblocktrans %}
+            {% else %}
+                {% trans "Follows run in the background and may take a while. You can close this page." %}
+            {% endif %}
         </div>
-        <progress class="w-full my-2"
-                  aria-label="{% trans 'Follows processed' %}"
-                  max="{{ progress.total }}"
-                  value="{{ progress.finished }}"></progress>
-        <div class="flex flex-wrap gap-4 text-sm">
-            <span>{{ progress.done }} {% trans "done" %}</span>
-            <span>{{ progress.pending }} {% trans "pending" %}</span>
-            {% if progress.failed %}<strong class="text-red-700 dark:text-red-400">{{ progress.failed }} {% trans "failed" %}</strong>{% endif %}
-        </div>
-        {% if progress.pending %}
-            <p class="mt-2 text-sm">
-                {% if progress.paused_until %}
-                    {% blocktrans with until=progress.paused_until|date:"M j, H:i T" %}Your server limited follows. We’ll retry after {{ until }}.{% endblocktrans %}
-                {% else %}
-                    {% trans "Follows run in the background and may take a while. You can close this page." %}
-                {% endif %}
-            </p>
-        {% endif %}
-        {% if pack_slug %}
-            <a class="inline-block mt-2 text-sm font-medium underline"
-               href="{% url 'follow_history' %}">{% trans "View all follows and failure reasons" %} →</a>
-        {% endif %}
-    </section>
-{% endif %}
+    {% endif %}
+</div>

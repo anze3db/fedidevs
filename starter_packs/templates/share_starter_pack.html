@@ -3,7 +3,6 @@
 {% load static %}
 {% block content %}
     <main>
-        {% include "follow_progress.html" with pack_slug=starter_pack.slug %}
         <div class="max-w-4xl mb-8">
             {% if is_owner and not starter_pack.published_at %}
                 <div class="p-4 mb-4 text-center text-sm text-yellow-800 rounded-lg bg-gray-50 dark:bg-gray-800 dark:text-yellow-300"

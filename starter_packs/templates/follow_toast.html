@@ -1,0 +1,32 @@
+{% if progress.total %}
+    <aside class="fq-toast{% if not progress.pending %} fq-finished{% endif %}"
+           {% if progress.pending %}hx-get="{% url 'follow_history' %}?toast=1" hx-trigger="load delay:4s" hx-swap="outerHTML"{% endif %}>
+        <a href="{% url 'follow_history' %}">
+            <progress aria-label="{% trans 'Follow progress' %}"
+                      max="{{ progress.total }}"
+                      value="{{ progress.finished }}"></progress>
+            <span class="fq-icon">
+                {% if progress.pending %}
+                    {% heroicon_outline 'user-plus' %}
+                {% elif progress.failed %}
+                    {% heroicon_outline 'exclamation-circle' %}
+                {% else %}
+                    {% heroicon_outline 'check-circle' %}
+                {% endif %}
+            </span>
+            <span>
+                <strong>
+                    {% if progress.paused_until %}
+                        {% trans "Waiting for your server" %}
+                    {% elif progress.pending %}
+                        {% trans "Following in the background" %}
+                    {% else %}
+                        {% trans "Follows processed" %}
+                    {% endif %}
+                </strong>
+                <span class="fq-meta">{% blocktrans with finished=progress.finished total=progress.total %}{{ finished }} of {{ total }} processed{% endblocktrans %}{% if progress.failed %} · {{ progress.failed }} {% trans "failed" %}{% endif %}</span>
+                <span class="fq-link">{% trans "View follow activity" %} →</span>
+            </span>
+        </a>
+    </aside>
+{% endif %}

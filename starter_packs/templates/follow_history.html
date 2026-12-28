@@ -1,8 +1,14 @@
 {% extends "v2/layout.html" %}
 {% block content %}
-    <main class="max-w-4xl mx-auto">
-        <h1 class="text-3xl font-bold mb-2">{% trans "Follow activity" %}</h1>
-        <p class="mb-6 text-gray-600 dark:text-gray-300">{% trans "Each account is followed once, even when it appears in several starter packs." %}</p>
-        {% include "follow_list.html" %}
+    <main class="fq-page">
+        <h1 class="text-3xl font-bold mb-6">{% trans "Follow activity" %}</h1>
+        <section class="fq-card">
+            <nav aria-label="{% trans 'Follow activity' %}" class="fq-tabs">
+                <a href="{% url 'follow_history' %}"
+                   {% if not history %}aria-current="page"{% endif %}>{% trans "Accounts" %}</a>
+                <a href="?history=1" {% if history %}aria-current="page"{% endif %}>{% trans "Request history" %}</a>
+            </nav>
+            {% include "follow_list.html" %}
+        </section>
     </main>
 {% endblock content %}

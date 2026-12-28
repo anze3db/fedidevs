@@ -18,6 +18,7 @@ class Migration(migrations.Migration):
             name="FollowQueue",
             fields=[
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("started_at", models.DateTimeField(default=django.utils.timezone.now)),
                 ("next_run", models.DateTimeField(default=django.utils.timezone.now)),
                 ("paused_until", models.DateTimeField(null=True)),
                 (
@@ -40,6 +41,7 @@ class Migration(migrations.Migration):
                 ),
                 ("reason", models.TextField(blank=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("direct", models.BooleanField(default=False)),
                 ("retries", models.PositiveSmallIntegerField(default=0)),
                 ("account", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="accounts.account")),
                 ("packs", models.ManyToManyField(to="starter_packs.starterpack")),

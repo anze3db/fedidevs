@@ -32,7 +32,7 @@ from accounts.misskey_api import detect_software
 from accounts.models import Account, Instance
 from mastodon_auth.models import AccountAccess, AccountFollowing
 from mastodon_auth.oauth import Mastodon
-from starter_packs.follows import enqueue, targets
+from starter_packs.follows import enqueue, follow_progress, targets
 from starter_packs.models import (
     COMMON_LANGUAGE_CODES,
     LANGUAGE_CHOICES,
@@ -52,7 +52,7 @@ from starter_packs.splash_images import get_splash_image_signature, render_splas
 from starter_packs.utils import (
     MoveCheckError,
 )
-from stats.models import FollowAllClick
+from stats.models import FollowAllClick, FollowClick
 
 logger = logging.getLogger(__name__)
 username_regex = re.compile(r"^@?([\w0-9._%+-]+)@([\w0-9.-]+\.[\w]{2,})$", re.IGNORECASE | re.UNICODE)
@@ -956,7 +956,6 @@ def share_starter_pack(request, starter_pack_slug):
         request,
         "starter_pack_accounts.html" if "HX-Request" in request.headers else "share_starter_pack.html",
         {
-            "progress": follow_progress(request.user, starter_pack.slug),
             "page_title": re.sub(r":\w+:", "", starter_pack.title).strip() + _(" - Mastodon Starter Pack"),
             "page": "starter_packs",
             "page_url": reverse("share_starter_pack", kwargs={"starter_pack_slug": starter_pack_slug}),
@@ -1093,10 +1092,8 @@ def follow_starter_pack(request, starter_pack_slug):
     added = enqueue(account_access, starter_pack)
     FollowAllClick.objects.create(user=request.user, starter_pack=starter_pack)
     if added:
-        messages.success(
-            request, ngettext("Queued %(count)d new follow.", "Queued %(count)d new follows.", added) % {"count": added}
-        )
-    else:
+        request.session["follow_started"] = True
+    elif not known.filter(status="pending").exists():
         messages.info(request, _("No new accounts to follow."))
 
     return redirect("share_starter_pack", starter_pack_slug=starter_pack.slug)
@@ -1168,35 +1165,25 @@ def follow_bg(user_id: int, starter_pack_slug: str, start_from_id: int = 0):
         enqueue(access, pack, legacy_start=start_from_id)
 
 
-def follow_progress(user, slug=None):
-    if not user.is_authenticated:
-        return None
-    items = PackFollow.objects.filter(queue__user=user)
-    if slug:
-        items = items.filter(packs__slug=slug)
-    counts = items.aggregate(
-        total=Count("pk"),
-        pending=Count("pk", filter=Q(status="pending")),
-        failed=Count("pk", filter=Q(status="failed")),
-    )
-    counts["finished"] = counts["total"] - counts["pending"]
-    counts["done"] = counts["finished"] - counts["failed"]
-    if counts["pending"]:
-        counts["paused_until"] = user.followqueue.paused_until
-    return counts
-
-
 @login_required
 def follow_history(request):
-    slug = request.GET.get("pack")
+    if "toast" in request.GET:
+        return render(request, "follow_toast.html", {"progress": follow_progress(request.user, current=True)})
+    history = "history" in request.GET
     context = {
-        "progress": follow_progress(request.user, slug),
-        "pack_slug": slug,
+        "progress": follow_progress(request.user),
+        "history": history,
         "page_title": _("Follow activity"),
         "page_header": _("Follow activity"),
     }
-    if slug:
-        return render(request, "follow_progress.html", context)
+    if history:
+        singles = FollowClick.objects.filter(user=request.user).values_list("created_at", "url", Value(""))
+        packs = FollowAllClick.objects.filter(user=request.user).values_list(
+            "created_at", "starter_pack__title", "starter_pack__slug"
+        )
+        events = singles.union(packs, all=True).order_by("-created_at")
+        context["items"] = Paginator(events, 50).get_page(request.GET.get("page"))
+        return render(request, "follow_history.html", context)
     items = (
         PackFollow.objects.filter(queue__user=request.user)
         .select_related("account")

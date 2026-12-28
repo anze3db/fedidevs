@@ -1,0 +1,98 @@
+.fq-page, .fq-toast {
+    --surface: #fff;
+    --line: #e5e7eb;
+    --muted: #526074;
+    --blue: #1d4ed8;
+    --hint: #eff6ff;
+    --error: #b91c1c;
+    color: #111827;
+}
+.dark :is(.fq-page, .fq-toast) {
+    --surface: #1f2937;
+    --line: #374151;
+    --muted: #cbd5e1;
+    --blue: #93c5fd;
+    --hint: #192f54;
+    --error: #fca5a5;
+    color: #f9fafb;
+}
+.fq-page { max-width: 52rem; margin-inline: auto; }
+.fq-card, .fq-toast {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    border-radius: 1rem;
+    overflow: hidden;
+    box-shadow: 0 2px 6px #11182708;
+}
+.fq-toast {
+    position: fixed;
+    z-index: 51;
+    bottom: 1.25rem;
+    inset-inline-end: 1rem;
+    width: min(23rem, 100% - 2rem);
+    box-shadow: 0 8px 32px #0f172a24;
+    font-size: .925rem;
+}
+.fq-toast a, .fq-row, .fq-notice, .fq-between, .fq-tabs {
+    display: flex;
+    align-items: center;
+    gap: .875rem;
+}
+.fq-toast a { padding: 1.25rem; align-items: flex-start; }
+.fq-toast a:focus-visible { outline: 3px solid var(--blue); outline-offset: -5px; }
+.fq-toast .fq-link { display: block; margin-top: .5rem; color: var(--blue); font-weight: 600; }
+.fq-toast:hover .fq-link, .fq-name a:hover { text-decoration: underline; }
+.fq-finished { animation: fq-out .45s 5s forwards; }
+.fq-finished:hover, .fq-finished:focus-within { animation-play-state: paused; }
+@keyframes fq-out { to { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .fq-finished { animation-duration: 1ms; } }
+.fq-page progress, .fq-toast progress {
+    display: block;
+    appearance: none;
+    border: none;
+    background: var(--line);
+    color: #2563eb;
+    height: .5rem;
+    width: 100%;
+    margin-top: .875rem;
+    border-radius: .5rem;
+    overflow: hidden;
+}
+.fq-toast progress { position: absolute; inset: 0 0 auto; margin: 0; height: .25rem; }
+:is(.fq-page, .fq-toast) progress::-webkit-progress-bar { background: var(--line); }
+:is(.fq-page, .fq-toast) progress::-webkit-progress-value { background: #2563eb; }
+:is(.fq-page, .fq-toast) progress::-moz-progress-bar { background: #2563eb; }
+.fq-tabs { padding-inline: 1.5rem; gap: 1.5rem; border-bottom: 1px solid var(--line); }
+.fq-tabs a { padding-block: 1rem; color: var(--muted); font-size: .9rem; font-weight: 600; border-bottom: 2px solid transparent; }
+.fq-tabs a[aria-current] { color: var(--blue); border-color: currentColor; }
+.fq-between { justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
+.fq-summary { padding: 1.5rem; }
+.fq-notice, .fq-icon { background: var(--hint); color: var(--blue); border-radius: .65rem; }
+.fq-notice { padding: .875rem; align-items: flex-start; font-size: .875rem; gap: .625rem; }
+progress + .fq-notice { margin-top: 1rem; }
+.fq-notice svg { width: 1.25rem; flex-shrink: 0; }
+.fq-icon { flex-shrink: 0; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 50%; }
+.fq-icon svg { width: 60%; }
+.fq-empty { padding: 4rem 1.5rem; text-align: center; }
+.fq-empty .fq-icon { width: 4rem; height: 4rem; margin: 0 auto 1rem; }
+.fq-empty p { max-width: 23rem; margin: .5rem auto 1.5rem; }
+.fq-action { display: inline-block; padding: .7rem 1rem; background: #1d4ed8; color: white; font-weight: 600; border-radius: .5rem; font-size: .875rem; }
+.fq-action:hover { background: #1e40af; }
+.fq-row { padding: 1rem 1.5rem; border-top: 1px solid var(--line); }
+.fq-row img { border-radius: 50%; width: 2.5rem; height: 2.5rem; }
+.fq-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fq-name > a { font-size: .95rem; font-weight: 600; }
+.fq-meta, .fq-error { display: block; font-size: .875rem; color: var(--muted); }
+.fq-error { margin-top: .25rem; color: var(--error); }
+.fq-state { padding: .25rem .65rem; border-radius: 2rem; font-size: .78rem; font-weight: 600; }
+.fq-state::before { content: ""; display: inline-block; background: currentColor; border-radius: 50%; width: .45rem; height: .45rem; margin-inline-end: .4rem; }
+.fq-done { color: #065f46; background: #d1fae5; }
+.fq-failed { color: #991b1b; background: #fee2e2; }
+.fq-pending { color: var(--blue); background: var(--hint); }
+@media (max-width: 600px) {
+    .fq-row, .fq-summary { padding: 1rem; }
+    .fq-row { gap: .5rem; flex-wrap: wrap; }
+    .fq-row time { width: 100%; }
+    .fq-row img { width: 2rem; height: 2rem; }
+    .fq-tabs { padding-inline: 1rem; gap: 1rem; }
+}
