@@ -32,7 +32,9 @@ def targets(access, pack):
 @transaction.atomic
 def enqueue(access, pack=None, *, target=None, legacy_start=None):
     queue, _ = FollowQueue.objects.select_for_update().get_or_create(user_id=access.user_id)
-    accounts = [target] if target else list(targets(access, pack).filter(pk__gte=legacy_start or 0).only("url"))
+    accounts = (
+        [target] if target else list(targets(access, pack).filter(pk__gte=legacy_start or 0).order_by("pk").only("url"))
+    )
     existing = queue.packfollow_set.filter(account_id__in=[a.pk for a in accounts])
     seen = set(existing.values_list("account_id", flat=True))
     following = set(

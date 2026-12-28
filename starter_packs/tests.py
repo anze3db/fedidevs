@@ -1412,9 +1412,10 @@ class TestFollowBg(TestCase):
     @patch("starter_packs.follows.send_follow", return_value=None)
     def test_legacy_retry_skips_completed_prefix(self, send):
         access = baker.make("mastodon_auth.AccountAccess")
-        last = self.items.last().account
+        last = self.items.order_by("account_id").last().account
         AccountFollowing.objects.create(account=access.account, url=last.url)
         follow_bg(access.user_id, self.starter_pack.slug, start_from_id=last.pk)
+        self.assertEqual(access.user.followqueue.packfollow_set.get().account, last)
         process_follow(access.user.followqueue.pk)
         send.assert_called_once_with(access, last)
 
