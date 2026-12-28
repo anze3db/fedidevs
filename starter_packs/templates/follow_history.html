@@ -1,0 +1,14 @@
+{% extends "v2/layout.html" %}
+{% block content %}
+    <main class="fq-page">
+        <h1 class="text-3xl font-bold mb-6">{% trans "Follow activity" %}</h1>
+        <section class="fq-card">
+            <nav aria-label="{% trans 'Follow activity' %}" class="fq-tabs">
+                <a href="{% url 'follow_history' %}"
+                   {% if not history %}aria-current="page"{% endif %}>{% trans "Accounts" %}</a>
+                <a href="?history=1" {% if history %}aria-current="page"{% endif %}>{% trans "Request history" %}</a>
+            </nav>
+            {% include "follow_list.html" %}
+        </section>
+    </main>
+{% endblock content %}

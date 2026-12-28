@@ -1,0 +1,82 @@
+<div {% if progress.pending and not history %}hx-get="{% url 'follow_history' %}?refresh=1&amp;page={{ items.number }}" hx-trigger="load delay:5s" hx-swap="outerHTML"{% endif %}>
+    {% if not items %}
+        <div class="fq-empty">
+            <span class="fq-icon">{% heroicon_outline "user-group" %}</span>
+            <h2 class="text-xl font-bold">
+                {% if history %}
+                    {% trans "No requests yet" %}
+                {% else %}
+                    {% trans "No follow activity yet" %}
+                {% endif %}
+            </h2>
+            <p class="fq-meta">{% trans "Follow someone or choose Follow all on a starter pack to see your progress here." %}</p>
+            <a href="{% url 'starter_packs' %}" class="fq-action">{% trans "Explore starter packs" %} →</a>
+        </div>
+    {% elif history %}
+        <div class="fq-summary">
+            <div class="fq-notice">{% heroicon_outline "information-circle" %}{% trans "Earlier records show successful individual follows and requests to follow a pack. They don’t tell us which accounts in a pack were followed." %}</div>
+        </div>
+        <ul>
+            {% for date, label, slug in items %}
+                <li class="fq-row">
+                    <div class="fq-name">
+                        {% if slug %}
+                            <a href="{% url 'share_starter_pack' slug %}">{{ label }}</a>
+                            <span class="fq-meta">{% trans "Follow all requested" %}</span>
+                        {% else %}
+                            <a href="{{ label }}">{{ label }}</a>
+                            <span class="fq-meta">{% trans "Individual follow completed" %}</span>
+                        {% endif %}
+                    </div>
+                    <time class="fq-meta" datetime="{{ date|date:'c' }}">{{ date|date:"M j, Y · H:i T" }}</time>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        {% include "follow_progress.html" %}
+        <ul>
+            {% for item in items %}
+                <li class="fq-row">
+                    <img width="40"
+                         height="40"
+                         src="{{ item.account.avatar_static }}"
+                         alt=""
+                         loading="lazy" />
+                    <div class="fq-name">
+                        <a href="{{ item.account.url }}">{{ item.account.username_at_instance|default:item.account.url }}</a>
+                        <div class="fq-meta">
+                            {% if item.direct %}
+                                {% trans "Individual follow" %}
+                            {% endif %}
+                            {% for pack in item.packs.all %}
+                                {% if item.direct or not forloop.first %}·{% endif %}
+                                {% if pack.deleted_at %}{{ pack.title }}{% else %}<a href="{% url 'share_starter_pack' pack.slug %}">{{ pack.title }}</a>{% endif %}
+                            {% endfor %}
+                        </div>
+                        {% if item.reason %}<p class="fq-error">{{ item.reason }}</p>{% endif %}
+                    </div>
+                    <span class="fq-state fq-{{ item.status }}">
+                        {% if item.status == "done" %}
+                            {% trans "Done" %}
+                        {% elif item.status == "failed" %}
+                            {% trans "Failed" %}
+                        {% else %}
+                            {% trans "Pending" %}
+                        {% endif %}
+                    </span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+    {% if items.has_other_pages %}
+        <nav class="fq-between fq-summary">
+            {% if items.has_previous %}
+                <a href="?{% if history %}history=1&amp;{% endif %}page={{ items.previous_page_number }}">{% trans "Previous" %}</a>
+            {% endif %}
+            <span>{{ items.number }} / {{ items.paginator.num_pages }}</span>
+            {% if items.has_next %}
+                <a href="?{% if history %}history=1&amp;{% endif %}page={{ items.next_page_number }}">{% trans "Next" %}</a>
+            {% endif %}
+        </nav>
+    {% endif %}
+</div>

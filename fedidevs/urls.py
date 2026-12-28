@@ -205,6 +205,7 @@ urlpatterns = [
     path("", views.index, name="index"),
     path("login/", views.login, name="login"),
     path("<langslug:lang>/", views.index, name="index"),
+    path("follow-activity/", starter_packs_views.follow_history, name="follow_history"),
     path("follow/<int:account_id>", mastodon_views.follow, name="follow"),
     path("redirect/<path:query>", mastodon_views.redirect_to_local, name="redirect"),
     path(

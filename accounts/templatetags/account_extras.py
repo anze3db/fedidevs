@@ -4,6 +4,7 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 
 from accounts.models import FRAMEWORKS, LANGUAGES, Instance
+from starter_packs.follows import follow_progress
 
 register = template.Library()
 
@@ -37,3 +38,15 @@ def instances_datalist():
         res += f"<option value='{instance}'>"
     res += "</datalist>"
     return mark_safe(res)  # noqa: S308
+
+
+@register.simple_tag
+def active_follows(request):
+
+    started = request.session.pop("follow_started", False)
+    if started or (
+        request.user.is_authenticated
+        and hasattr(request.user, "followqueue")
+        and request.user.followqueue.packfollow_set.filter(status="pending").exists()
+    ):
+        return follow_progress(request.user, current=True)

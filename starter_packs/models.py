@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.utils import timezone
 
 # Maximum number of owners (users with edit rights) a starter pack can have.
 MAX_OWNERS = 10
@@ -200,3 +201,30 @@ class DetectedAccountMove(models.Model):
 
     class Meta:
         unique_together = ("old_user", "new_user")
+
+
+class FollowQueue(models.Model):
+    user = models.OneToOneField("auth.User", on_delete=models.CASCADE)
+    started_at = models.DateTimeField(default=timezone.now)
+    next_run = models.DateTimeField(default=timezone.now)
+    paused_until = models.DateTimeField(null=True)
+
+
+class PackFollow(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending"
+        DONE = "done"
+        FAILED = "failed"
+
+    queue = models.ForeignKey(FollowQueue, on_delete=models.CASCADE)
+    account = models.ForeignKey("accounts.Account", on_delete=models.CASCADE)
+    packs = models.ManyToManyField(StarterPack)
+    status = models.CharField(max_length=8, choices=Status, default=Status.PENDING)
+    reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    direct = models.BooleanField(default=False)
+    retries = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["queue", "account"], name="unique_pack_follow")]
+        indexes = [models.Index(fields=["queue", "status", "id"])]

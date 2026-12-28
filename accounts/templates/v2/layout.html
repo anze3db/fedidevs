@@ -8,6 +8,9 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         {% tailwind_css %}
+        {% if request.user.is_authenticated %}
+            <link rel="stylesheet" href="{% static "follows.css" %}" />
+        {% endif %}
         <meta name="keywords"
               content="fedidevs,mastodon,developers,developer,fediverse,discover,discover developers,starter pack,community" />
         <title>{{ page_title }}</title>
@@ -66,6 +69,13 @@
     </head>
     <body class="min-h-screen bg-gray-100 dark:bg-gray-950 text-black dark:text-white"
           {% if request.user.is_authenticated %}hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'{% else %}data-csrf-url="{% url 'csrf_token' %}"{% endif %}>
+        {% if request.user.is_authenticated %}
+            {% active_follows request as active %}
+            <div id="follow-notifications"
+                 role="status"
+                 hx-get="{% url "follow_history" %}?toast=1"
+                 hx-trigger="followQueued from:body">{% include "follow_toast.html" with progress=active %}</div>
+        {% endif %}
         <div class="fixed top-20 right-4 z-50">
             {% for message in messages %}
                 <div class="flex items-center p-4 mb-4 text-sm rounded-lg {{ message.tags }}"
@@ -290,6 +300,8 @@
                          class="z-10 hidden bg-white divide-y divide-gray-100 rounded-lg shadow w-44 dark:bg-gray-700">
                         <ul class="py-2 text-sm text-gray-700 dark:text-gray-200"
                             aria-labelledby="dropdownDefaultButton">
+                            <li><a href="{% url "follow_history" %}"
+                                   class="block px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-600">{% trans "Follow activity" %}</a></li>
                             <li>
                                 <a href="{% url 'mastodon_logout' %}"
                                    class="block px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-600 dark:hover:text-white">{% trans "Sign out" %}</a>

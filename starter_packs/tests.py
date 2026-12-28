@@ -10,10 +10,11 @@ from django.urls import reverse
 from django.utils import timezone
 from mastodon import MastodonNetworkError, MastodonNotFoundError, MastodonRatelimitError, MastodonUnauthorizedError
 from model_bakery import baker
-from potatoq.exceptions import Retry
 
 from accounts.misskey_api import MisskeyError
 from accounts.models import Account
+from mastodon_auth.models import AccountFollowing
+from starter_packs.follows import enqueue, process_follow, resume_queues
 from starter_packs.models import (
     MAX_OWNERS,
     MAX_PINNED_ACCOUNTS,
@@ -24,8 +25,8 @@ from starter_packs.models import (
 from starter_packs.moves import detect_account_moves
 from starter_packs.remote_follow import get_subscribe_url, parse_handle
 from starter_packs.utils import FollowError, mastodon_moved_to_id, resolve_and_follow_account
-from starter_packs.views import FOLLOW_BG_MIN_RETRY_DELAY, follow_bg
-from stats.models import FollowAllClick
+from starter_packs.views import follow_bg
+from stats.models import FollowAllClick, FollowClick
 
 
 class TestStarterPacks(TestCase):
@@ -1320,27 +1321,48 @@ class TestFollowStarterPack(TestCase):
     def setUp(self):
         self.client.force_login(self.user)
 
-    @patch("mastodon_auth.views.Mastodon")
-    def test_single_follow_rate_limit_returns_without_waiting(self, mastodon_cls):
-        mastodon_cls.return_value.account_lookup.side_effect = MastodonRatelimitError("Hit rate limit.")
-        response = self.client.post(reverse("follow", args=[self.account.pk]))
-        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
-        self.assertContains(response, "Rate limited")
-        mastodon_cls.return_value.account_follow.assert_not_called()
+    @patch("starter_packs.follows.process_follow.delay")
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_single_and_pack_share_a_queue(self, send, delay):
+        url = reverse("follow", args=[self.account.pk])
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(url)
+            self.client.post(url)
+            self.client.post(self.url)
+        self.assertEqual(response["HX-Trigger"], "followQueued")
+        self.assertContains(response, "Queued")
+        delay.assert_called_once()
+        send.assert_not_called()
+        queue = self.user.followqueue
+        self.assertEqual(queue.packfollow_set.get().packs.get(), self.starter_pack)
+        process_follow(queue.pk)
+        send.assert_called_once()
+        self.assertEqual(FollowClick.objects.get().url, self.account.url)
+        self.assertContains(self.client.get(reverse("follow_history"), {"toast": 1}), "fq-finished")
+        self.assertContains(self.client.post(url), "Following")
 
-    @patch("starter_packs.views.follow_bg.delay")
+    def test_private_request_history(self):
+        FollowClick.objects.create(user=self.user, url="https://example.org/@dev")
+        FollowAllClick.objects.create(user=self.user, starter_pack=self.starter_pack)
+        FollowClick.objects.create(user=baker.make(get_user_model()), url="https://private.example/@other")
+        page = self.client.get(reverse("follow_history"), {"history": 1})
+        self.assertContains(page, "https://example.org/@dev")
+        self.assertContains(page, "Follow all requested")
+        self.assertNotContains(page, "private.example")
+
+    @patch("starter_packs.follows.process_follow.delay")
     @patch("starter_packs.views.Mastodon")
     def test_success(self, mastodon_cls, follow_bg_delay):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(self.url, follow=True)
         self.assertRedirects(response, self.pack_url)
-        self.assertContains(response, "Following all accounts in the starter pack.")
+        self.assertContains(response, "Following in the background")
         self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
         mastodon_cls.return_value.account_verify_credentials.assert_called_once_with()
-        follow_bg_delay.assert_called_once_with(self.user.id, self.starter_pack.slug)
+        follow_bg_delay.assert_called_once_with(self.user.followqueue.pk)
         self.assertEqual(FollowAllClick.objects.filter(user=self.user, starter_pack=self.starter_pack).count(), 1)
 
-    @patch("starter_packs.views.follow_bg.delay")
+    @patch("starter_packs.follows.process_follow.delay")
     @patch("starter_packs.views.Mastodon")
     def test_revoked_token_logs_out(self, mastodon_cls, follow_bg_delay):
         mastodon_cls.return_value.account_verify_credentials.side_effect = MastodonUnauthorizedError("revoked")
@@ -1348,12 +1370,12 @@ class TestFollowStarterPack(TestCase):
             response = self.client.post(self.url, follow=True)
         self.assertRedirects(response, self.pack_url)
         self.assertContains(response, "Please log in again")
-        self.assertNotContains(response, "Following all accounts in the starter pack.")
+        self.assertNotContains(response, "Following in the background")
         self.assertFalse(response.wsgi_request.user.is_authenticated)
         follow_bg_delay.assert_not_called()
         self.assertFalse(FollowAllClick.objects.filter(user=self.user).exists())
 
-    @patch("starter_packs.views.follow_bg.delay")
+    @patch("starter_packs.follows.process_follow.delay")
     @patch("starter_packs.views.Mastodon")
     def test_instance_unreachable(self, mastodon_cls, follow_bg_delay):
         mastodon_cls.return_value.account_verify_credentials.side_effect = MastodonNetworkError("down")
@@ -1376,68 +1398,112 @@ class TestFollowBg(TestCase):
         cls.instance = baker.make("mastodon_auth.Instance", url="mastodon.example", software="")
         baker.make("mastodon_auth.AccountAccess", user=cls.user, instance=cls.instance)
 
+    def setUp(self):
+        self.access = self.user.accountaccess
+        enqueue(self.access, self.starter_pack)
+        self.queue = self.user.followqueue
+        self.items = self.queue.packfollow_set.order_by("pk")
+
+    def run_next(self):
+        self.queue.next_run = timezone.now()
+        self.queue.save(update_fields=["next_run"])
+        process_follow(self.queue.pk)
+
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_legacy_retry_skips_completed_prefix(self, send):
+        access = baker.make("mastodon_auth.AccountAccess")
+        last = self.items.order_by("account_id").last().account
+        AccountFollowing.objects.create(account=access.account, url=last.url)
+        follow_bg(access.user_id, self.starter_pack.slug, start_from_id=last.pk)
+        self.assertEqual(access.user.followqueue.packfollow_set.get().account, last)
+        process_follow(access.user.followqueue.pk)
+        send.assert_called_once_with(access, last)
+
     @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account")
-    def test_stops_after_unauthorized(self, resolve_and_follow_account, mastodon_cls):
+    @patch("starter_packs.follows.process_follow.delay")
+    def test_duplicate_click_during_pause(self, delay, client):
+        self.client.force_login(self.user)
+        self.queue.paused_until = self.queue.next_run = timezone.now() + dt.timedelta(hours=1)
+        self.queue.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("follow_starter_pack", args=[self.starter_pack.slug]))
+        delay.assert_not_called()
+        client.assert_not_called()
+        progress = self.client.get(reverse("follow_history"), {})
+        self.assertContains(progress, "0 of 3 processed")
+        self.assertContains(progress, "retry after")
+
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_overlap_and_repeat(self, send):
+        first = self.items.first()
+        other = baker.make("starter_packs.StarterPack")
+        baker.make("starter_packs.StarterPackAccount", starter_pack=other, account=first.account)
+        baker.make(
+            "starter_packs.StarterPackAccount",
+            starter_pack=other,
+            account=baker.make("accounts.Account", discoverable=True),
+        )
+        self.assertEqual(enqueue(self.access, other), 1)
+        self.assertEqual(enqueue(self.access, other), 0)
+        self.assertFalse(AccountFollowing.objects.exists())
+        for _ in range(4):
+            self.run_next()
+        self.assertEqual(enqueue(self.access, self.starter_pack), 0)
+        self.assertEqual(first.packs.count(), 2)
+        self.assertEqual(send.call_count, 4)
+        self.assertEqual(self.items.filter(status="done").count(), 4)
+
+    @patch("starter_packs.follows.send_follow", return_value=None)
+    def test_pacing_is_per_user(self, send):
+        access = baker.make("mastodon_auth.AccountAccess")
+        enqueue(access, self.starter_pack)
+        process_follow(self.queue.pk)
+        process_follow(self.queue.pk)
+        process_follow(access.user.followqueue.pk)
+        self.assertEqual(send.call_count, 2)
+
+    @patch("starter_packs.follows.send_follow", side_effect=FollowError("Account not found"))
+    def test_failure_is_private_and_not_requeued(self, send):
+        self.run_next()
+        self.assertEqual(enqueue(self.access, self.starter_pack), 0)
+        self.client.force_login(self.user)
+        url = reverse("follow_history")
+        self.assertContains(self.client.get(url), "Account not found")
+        self.client.force_login(baker.make(get_user_model()))
+        self.assertNotContains(self.client.get(url), "Account not found")
+        self.assertFalse(AccountFollowing.objects.exists())
+
+    @patch("starter_packs.follows.Mastodon")
+    @patch("starter_packs.follows.resolve_and_follow_account")
+    def test_stops_after_unauthorized(self, resolve, client):
         error = FollowError("Unauthorized")
         error.__cause__ = MastodonUnauthorizedError("revoked")
-        resolve_and_follow_account.side_effect = error
-        follow_bg(self.user.id, self.starter_pack.slug)
-        self.assertEqual(resolve_and_follow_account.call_count, 1)
+        resolve.side_effect = error
+        self.run_next()
+        self.assertEqual(self.items.filter(status="failed").count(), 3)
 
-    @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account", side_effect=FollowError("Account not found"))
-    def test_continues_after_other_errors(self, resolve_and_follow_account, mastodon_cls):
-        follow_bg(self.user.id, self.starter_pack.slug)
-        self.assertEqual(resolve_and_follow_account.call_count, 3)
-
-    @patch("starter_packs.views.time.time", return_value=1_000_000)
-    @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account")
-    def test_rate_limit_resumes_later_from_same_account(self, resolve_and_follow_account, mastodon_cls, _time):
-        mastodon_cls.return_value.ratelimit_reset = 1_000_000 + 3600
+    @patch("starter_packs.follows.Mastodon")
+    @patch("starter_packs.follows.resolve_and_follow_account")
+    def test_rate_limit_pauses_whole_queue(self, resolve, client):
+        client.return_value.ratelimit_reset = 0
         error = FollowError("Rate limited")
         error.__cause__ = MastodonRatelimitError("Hit rate limit.")
-        resolve_and_follow_account.side_effect = [None, error]
-        with self.assertRaises(Retry) as ctx:
-            follow_bg.apply(args=(self.user.id, self.starter_pack.slug))
-        self.assertEqual(mastodon_cls.call_args.kwargs["ratelimit_method"], "throw")
-        self.assertEqual(resolve_and_follow_account.call_count, 2)
-        rate_limited_account = resolve_and_follow_account.call_args_list[1].args[1]
-        self.assertEqual(ctx.exception.kwargs_override, {"start_from_id": rate_limited_account.pk})
-        self.assertEqual(ctx.exception.when, 3600)
+        resolve.side_effect = error
+        self.run_next()
+        process_follow(self.queue.pk)
+        self.assertEqual(resolve.call_count, 1)
+        self.assertEqual(client.call_args.kwargs["ratelimit_method"], "throw")
+        self.queue.refresh_from_db()
+        self.assertGreater(self.queue.paused_until, timezone.now() + dt.timedelta(seconds=55))
+        for _ in range(3):
+            self.run_next()
+        self.assertEqual(self.items.first().status, "failed")
+        self.assertEqual(self.items.filter(status="pending").count(), 2)
 
-    @patch("starter_packs.views.time.time", return_value=1_000_000)
-    @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account")
-    def test_rate_limit_retry_delay_has_a_floor(self, resolve_and_follow_account, mastodon_cls, _time):
-        mastodon_cls.return_value.ratelimit_reset = 1_000_000 - 10
-        error = FollowError("Rate limited")
-        error.__cause__ = MastodonRatelimitError("Hit rate limit.")
-        resolve_and_follow_account.side_effect = error
-        with self.assertRaises(Retry) as ctx:
-            follow_bg.apply(args=(self.user.id, self.starter_pack.slug))
-        self.assertEqual(ctx.exception.when, FOLLOW_BG_MIN_RETRY_DELAY)
-
-    @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account")
-    def test_rate_limit_gives_up_after_max_retries(self, resolve_and_follow_account, mastodon_cls):
-        mastodon_cls.return_value.ratelimit_reset = 0
-        error = FollowError("Rate limited")
-        error.__cause__ = MastodonRatelimitError("Hit rate limit.")
-        resolve_and_follow_account.side_effect = error
-        result = follow_bg.apply(args=(self.user.id, self.starter_pack.slug), throw=False)
-        self.assertEqual(result.state, "SUCCESS")
-        self.assertEqual(resolve_and_follow_account.call_count, follow_bg.resolved_max_retries() + 1)
-
-    @patch("starter_packs.views.Mastodon")
-    @patch("starter_packs.views.resolve_and_follow_account")
-    def test_resumes_from_given_account(self, resolve_and_follow_account, mastodon_cls):
-        start = Account.objects.filter(starterpackaccount__starter_pack=self.starter_pack).order_by("pk")[1]
-        follow_bg(self.user.id, self.starter_pack.slug, start_from_id=start.pk)
-        followed = [c.args[1].pk for c in resolve_and_follow_account.call_args_list]
-        self.assertEqual(len(followed), 2)
-        self.assertEqual(followed[0], start.pk)
+    @patch("starter_packs.follows.process_follow.delay")
+    def test_recover_due_queue(self, delay):
+        resume_queues()
+        delay.assert_called_once_with(self.queue.pk)
 
 
 class TestResolveAndFollowAccountRateLimit(TestCase):
